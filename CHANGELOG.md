@@ -7,7 +7,12 @@ newest release first, and what has landed since the last release under
 
 ## [Unreleased]
 
+### Changed
+- **`Session::call` replaces `Session::acquire` as the public way to run a call** (docs/shutdown.md): `acquire` is crate-internal, so an embedder's call cannot skip the shutdown check. Breaking for embedders that called `acquire`.
+- **Shutdown no longer waits on a server's work** (docs/shutdown.md): a soft shutdown asks every server to exit at once and kills it after a two-second grace (was five), all servers side by side, so an admitted call returns an error from its stopped server instead of holding the exit open.
+
 ### Fixed
+- **A tool call that finishes after shutdown was requested fails** (docs/shutdown.md) instead of returning an answer its stopping servers may have left incomplete; a rename that has begun writing still reports what it wrote.
 - **A rename's files are all written and moved before any server is told** (docs/tools.md): a server stopping or failing mid-apply no longer leaves later files unmoved; the applied summary says when the servers could not be re-synced.
 
 ## [0.2.1] - 2026-11-25

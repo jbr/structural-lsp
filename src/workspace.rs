@@ -30,7 +30,7 @@ use anyhow::{Context, Result, bail};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 mod boundary;
@@ -225,6 +225,13 @@ impl Workspace {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Whether the host's shutdown has been requested: the claim a launch
+    /// re-checks before it publishes, and what a call reads to decide
+    /// whether its answer can stand (`docs/shutdown.md`).
+    pub(crate) fn stopping(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
     }
 
     pub fn slots(&self) -> &[Arc<ServerSlot>] {

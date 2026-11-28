@@ -19,11 +19,7 @@ pub(crate) struct Lifetime {
 struct State {
     forced: bool,
     next: u64,
-    children: BTreeMap<u64, Child>,
-}
-struct Child {
-    stopper: Stopper,
-    starting: bool,
+    children: BTreeMap<u64, Stopper>,
 }
 
 impl Lifetime {
@@ -58,12 +54,18 @@ impl Lifetime {
         Ok(self.song.guard())
     }
 
+    /// Close admission and ask every registered child, starting or
+    /// published, to begin its graceful exit at once. A server refuses new
+    /// requests once its exit begins and fails those still pending at its
+    /// teardown, so an admitted call waiting on a server returns an error
+    /// within the grace instead of holding the shutdown open; the call's own
+    /// local work still finishes under its guard (`docs/shutdown.md`).
     pub(crate) fn stop(&self) {
         let state = self.lock();
         self.stopped.store(true, Ordering::SeqCst);
         drop(self.song.shut_down());
-        for child in state.children.values().filter(|child| child.starting) {
-            child.stopper.stop();
+        for stopper in state.children.values() {
+            stopper.stop();
         }
     }
 
@@ -72,8 +74,8 @@ impl Lifetime {
         self.stopped.store(true, Ordering::SeqCst);
         state.forced = true;
         drop(self.song.shut_down());
-        for child in state.children.values() {
-            child.stopper.force();
+        for stopper in state.children.values() {
+            stopper.force();
         }
     }
 
@@ -89,13 +91,7 @@ impl Lifetime {
         }
         let id = state.next;
         state.next += 1;
-        state.children.insert(
-            id,
-            Child {
-                stopper,
-                starting: true,
-            },
-        );
+        state.children.insert(id, stopper);
         Some(Registration {
             lifetime: self.clone(),
             id,
@@ -108,13 +104,6 @@ impl Lifetime {
 pub(crate) struct Registration {
     lifetime: Lifetime,
     id: u64,
-}
-impl Registration {
-    pub(crate) fn published(&self) {
-        if let Some(child) = self.lifetime.lock().children.get_mut(&self.id) {
-            child.starting = false;
-        }
-    }
 }
 impl Drop for Registration {
     fn drop(&mut self) {

@@ -191,24 +191,25 @@ impl Rename {
     pub fn run(self, session: &Session) -> Result<String> {
         let session = session.elsewhere(self.workspace.as_deref())?;
         let language = crate::tools::given(self.language.as_deref());
-        let mut state = session.acquire(self.path.as_deref(), language)?;
-        let mode = match self.mode.as_deref().map(str::trim) {
-            None | Some("") | Some(PREVIEW) => Mode::Preview,
-            Some(APPLY) => Mode::Apply,
-            Some(other) => bail!("`mode` must be `{PREVIEW}` or `{APPLY}`, not `{other}`"),
-        };
-        let view = state.view().to_path_buf();
-        let target = Target {
-            view: &view,
-            symbol: self.symbol.as_deref(),
-            path: self.path.as_deref(),
-            anchor: self.anchor.as_deref(),
-            focus: self.focus.as_deref(),
-            language,
-        };
-        let Some(new_name) = self.new_name.as_deref().map(str::trim) else {
-            bail!("`rename` needs `new_name`");
-        };
-        op::run(&mut state, target, new_name, mode, self.digest.as_deref())
+        session.call(self.path.as_deref(), language, |state| {
+            let mode = match self.mode.as_deref().map(str::trim) {
+                None | Some("") | Some(PREVIEW) => Mode::Preview,
+                Some(APPLY) => Mode::Apply,
+                Some(other) => bail!("`mode` must be `{PREVIEW}` or `{APPLY}`, not `{other}`"),
+            };
+            let view = state.view().to_path_buf();
+            let target = Target {
+                view: &view,
+                symbol: self.symbol.as_deref(),
+                path: self.path.as_deref(),
+                anchor: self.anchor.as_deref(),
+                focus: self.focus.as_deref(),
+                language,
+            };
+            let Some(new_name) = self.new_name.as_deref().map(str::trim) else {
+                bail!("`rename` needs `new_name`");
+            };
+            op::run(state, target, new_name, mode, self.digest.as_deref())
+        })
     }
 }

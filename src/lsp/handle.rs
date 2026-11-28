@@ -161,7 +161,9 @@ pub struct Settings {
     /// probe is outstanding at a time; the next follows another silence.
     pub probe_after: Duration,
     /// How long a graceful `shutdown`/`exit` may take before the child is
-    /// killed regardless.
+    /// killed regardless. A few seconds: the owner's own exit waits on it,
+    /// and a killed server loses only what it had not written down
+    /// (`docs/shutdown.md`).
     pub shutdown_grace: Duration,
     /// What to answer a server's `workspace/configuration` request with,
     /// one copy per requested item. `Null` is "no opinion", which hands the
@@ -187,7 +189,7 @@ impl Default for Settings {
             event_cap: 2000,
             backstop: Duration::from_secs(90),
             probe_after: Duration::from_secs(20),
-            shutdown_grace: Duration::from_secs(5),
+            shutdown_grace: Duration::from_secs(2),
             configuration: Value::Null,
         }
     }

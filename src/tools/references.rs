@@ -203,39 +203,40 @@ impl References {
     pub fn run(self, session: &Session) -> Result<String> {
         let session = session.elsewhere(self.workspace.as_deref())?;
         let language = crate::tools::given(self.language.as_deref());
-        let mut state = session.acquire(self.path.as_deref(), language)?;
-        let root = state.view().to_path_buf();
-        let target = Target {
-            view: &root,
-            symbol: self.symbol.as_deref(),
-            path: self.path.as_deref(),
-            anchor: self.anchor.as_deref(),
-            focus: self.focus.as_deref(),
-            language,
-        };
-        // Checked before resolution, so a mistyped scope is reported as
-        // itself rather than after a query it could not narrow.
-        let within = self
-            .within
-            .as_deref()
-            .map(|within| {
-                resolve_scope(&root, within).with_context(|| {
-                    format!("`within` names `{within}`, which is not a file or directory under the workspace root")
+        session.call(self.path.as_deref(), language, |state| {
+            let root = state.view().to_path_buf();
+            let target = Target {
+                view: &root,
+                symbol: self.symbol.as_deref(),
+                path: self.path.as_deref(),
+                anchor: self.anchor.as_deref(),
+                focus: self.focus.as_deref(),
+                language,
+            };
+            // Checked before resolution, so a mistyped scope is reported as
+            // itself rather than after a query it could not narrow.
+            let within = self
+                .within
+                .as_deref()
+                .map(|within| {
+                    resolve_scope(&root, within).with_context(|| {
+                        format!("`within` names `{within}`, which is not a file or directory under the workspace root")
+                    })
                 })
-            })
-            .transpose()?;
-        let page = self.page.unwrap_or(1);
-        if page == 0 {
-            bail!("`page` counts from 1");
-        }
-        let window = Window {
-            within: within.as_deref(),
-            page,
-        };
-        match resolve_target(&mut state, target)? {
-            Resolved::Listed(listing) => Ok(listing),
-            Resolved::One(found) => references_of(&mut state, &root, &found, window),
-        }
+                .transpose()?;
+            let page = self.page.unwrap_or(1);
+            if page == 0 {
+                bail!("`page` counts from 1");
+            }
+            let window = Window {
+                within: within.as_deref(),
+                page,
+            };
+            match resolve_target(state, target)? {
+                Resolved::Listed(listing) => Ok(listing),
+                Resolved::One(found) => references_of(state, &root, &found, window),
+            }
+        })
     }
 }
 

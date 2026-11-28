@@ -30,6 +30,7 @@ def read_msg():
     return json.loads(sys.stdin.buffer.read(length))
 
 event('started ' + str(os.getpid()))
+held = None
 while True:
     msg = read_msg()
     if msg is None: break
@@ -45,18 +46,19 @@ while True:
     elif method == 'initialized':
         send({'jsonrpc': '2.0', 'method': 'experimental/serverStatus', 'params': {'quiescent': True}})
     elif method == 'workspace/symbol':
+        # Left unanswered, and the mock reads on: alive, and stuck on it.
         event('query pending')
-        if os.environ.get('RELEASE_FIFO'):
-            # Test opens this only after the first signal was handled.
-            with open(os.environ['RELEASE_FIFO']) as release:
-                release.read(1)
-            event('query released')
-            reply(msg, [])
+        held = msg
     elif method == 'textDocument/documentSymbol':
         reply(msg, [])
     elif method == 'shutdown':
         event('shutdown')
-        reply(msg, None)
+        if os.environ.get('ANSWER_ON_SHUTDOWN') and held:
+            # The query's answer, sent only once the exit has begun.
+            reply(held, [])
+            event('query answered')
+        if not os.environ.get('IGNORE_SHUTDOWN'):
+            reply(msg, None)
     elif method == 'exit':
         sys.exit(0)
     elif 'id' in msg:
@@ -173,20 +175,58 @@ fn closing_stdin_reaps_a_stuck_server() {
     dead(pid);
 }
 
+/// One signal is enough for a stuck query: the server is asked to exit at
+/// once, and its teardown fails the request still pending. The failure is
+/// the soft one — nothing forced — and it reaches the client before the
+/// process exits (`docs/shutdown.md`).
 #[test]
-fn second_signal_interrupts_stuck_query() {
-    let shim = Shim::new("force");
+fn first_signal_fails_a_stuck_query() {
+    let shim = Shim::new("soft-stuck");
     let mut server = shim.spawn();
     let pid = started(&server);
     initialize(&mut server);
     let blocked = query(&mut server);
     signal(&server);
-    server.event("structural: graceful shutdown requested");
-    // No response wait here: mcplease queues tool calls behind the stuck one.
-    assert!(server.child.try_wait().unwrap().is_none());
+    server.unordered_events(&["structural: graceful shutdown requested", "mock: shutdown"]);
+    let response = server.wait_for(blocked);
+    failed(&response);
+    let text = response.to_string();
+    assert!(
+        text.contains("shut down") && !text.contains("forced"),
+        "{response}"
+    );
+    assert!(server.wait_exit().success());
+    dead(pid);
+}
+
+/// A second signal skips what is left of the grace. This server neither
+/// answers the query nor acknowledges `shutdown`, so after the first signal
+/// only the end of its grace window would fail the query; the second
+/// signal fails it now, with the forced reason.
+///
+/// No configuration lengthens the window (`Settings::shutdown_grace`, two
+/// seconds), so the second signal has to be handled inside it. It is sent
+/// as soon as the first is acknowledged and the server has seen
+/// `shutdown`, a signal round trip into a two-second window.
+#[test]
+fn second_signal_interrupts_stuck_query() {
+    let shim = Shim::new("force");
+    let mut env = shim.env();
+    env.push(("IGNORE_SHUTDOWN", "1".into()));
+    let mut server = Server::start_with_env(crate::rust_fixture_root().to_str().unwrap(), &env);
+    let pid = started(&server);
+    initialize(&mut server);
+    let blocked = query(&mut server);
+    signal(&server);
+    server.unordered_events(&["structural: graceful shutdown requested", "mock: shutdown"]);
     signal(&server);
     server.event("structural: forced shutdown requested");
-    failed(&server.wait_for(blocked));
+    let response = server.wait_for(blocked);
+    failed(&response);
+    assert!(
+        response.to_string().contains("forced shutdown"),
+        "{response}"
+    );
     assert!(server.wait_exit().success());
     dead(pid);
 }
@@ -207,8 +247,8 @@ fn first_signal_finishes_idle_serve_with_stdin_open() {
     );
     assert!(outline.get("result").is_some(), "{outline}");
     signal(&server);
-    server.event("structural: graceful shutdown requested");
-    server.event("mock: shutdown");
+    // In either order: the signal starts the server's exit at once.
+    server.unordered_events(&["structural: graceful shutdown requested", "mock: shutdown"]);
     assert!(server.wait_exit().success());
     dead(pid);
 }
@@ -218,6 +258,10 @@ fn signals_are_installed_before_initialization() {
     let shim = Shim::new("init");
     let mut env = shim.env();
     env.push(("HOLD_INIT", "1".into()));
+    // The first signal starts the starting server's exit; one that
+    // acknowledged it could let the process finish before the second
+    // signal arrives. Unacknowledged, the process lives out the grace.
+    env.push(("IGNORE_SHUTDOWN", "1".into()));
     let mut server = Server::start_with_env(crate::rust_fixture_root().to_str().unwrap(), &env);
     let pid = started(&server);
     server.event("mock: initialization pending");
@@ -248,39 +292,31 @@ fn cli_help_exits_without_stdin_eof() {
     }
 }
 
+/// An answer a server gives once the shutdown has begun is not returned as
+/// one: the call it completes fails in its place, and that failure is still
+/// drained to the client before the process exits (`docs/shutdown.md`).
+///
+/// No race with the grace window: this server answers the query only when
+/// `shutdown` reaches it, which is after the signal began the exit, and it
+/// acknowledges `shutdown` straight after, so the window ends at once.
 #[test]
-fn first_signal_allows_admitted_query_and_drains_response() {
-    use std::io::Write;
-    use std::os::unix::ffi::OsStrExt;
+fn first_signal_discards_an_answer_given_during_shutdown() {
     let shim = Shim::new("soft-call");
-    let path = shim.dir.join("release");
-    let cpath = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
-    assert_eq!(unsafe { libc::mkfifo(cpath.as_ptr(), 0o600) }, 0);
-    // Keep both ends open in the driver, so creating the release handle
-    // cannot block waiting for the mock to reach its query barrier.
-    let mut release = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&path)
-        .unwrap();
     let mut env = shim.env();
-    env.push(("RELEASE_FIFO", path.display().to_string()));
+    env.push(("ANSWER_ON_SHUTDOWN", "1".into()));
     let mut server = Server::start_with_env(crate::rust_fixture_root().to_str().unwrap(), &env);
     let pid = started(&server);
     initialize(&mut server);
     let blocked = query(&mut server);
     signal(&server);
-    server.event("structural: graceful shutdown requested");
-    assert!(server.child.try_wait().unwrap().is_none());
-    release.write_all(b"x").unwrap();
-    server.event("mock: query released");
+    server.unordered_events(&[
+        "structural: graceful shutdown requested",
+        "mock: shutdown",
+        "mock: query answered",
+    ]);
     let response = server.wait_for(blocked);
-    let text = response.to_string();
-    assert!(
-        !text.contains("shutdown") && !text.contains("shutting down"),
-        "{response}"
-    );
-    server.event("mock: shutdown");
+    failed(&response);
+    assert!(response.to_string().contains("discarded"), "{response}");
     assert!(server.wait_exit().success());
     dead(pid);
 }

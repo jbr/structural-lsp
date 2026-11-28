@@ -35,8 +35,8 @@ and extends every deadline. The backstop therefore means "silent *and* not
 answering probes for this long."
 
 A server that answers probes but never finishes is alive and stuck, which no
-timer can distinguish from slow. That call blocks until the caller escalates
-([shutdown.md](shutdown.md)); the boundary is deliberate, and it is the price
+timer can distinguish from slow. That call blocks until the host shuts down, which
+fails it ([shutdown.md](shutdown.md)); the boundary is deliberate, and it is the price
 of never returning a partial answer on a timer.
 
 What this rules out, permanently: settle sleeps, retry loops, "best result so

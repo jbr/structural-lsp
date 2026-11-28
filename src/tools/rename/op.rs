@@ -5,6 +5,7 @@ use super::Mode;
 use super::render::{FileChange, Prepared, render_applied, render_preview};
 use crate::lsp::definition::elided;
 use crate::lsp::edits::{self, FileRename, Located, Plan};
+use crate::session::Operation;
 use crate::tools::listing::relative_display;
 use crate::tools::resolution::{Resolved, Target, resolve_target, server_named, sync_target};
 use crate::workspace::Workspace;
@@ -14,7 +15,7 @@ use serde_json::Value;
 use std::path::Path;
 
 pub(super) fn run(
-    state: &mut Workspace,
+    state: &mut Operation<'_>,
     target: Target<'_>,
     new_name: &str,
     mode: Mode,
@@ -106,6 +107,10 @@ pub(super) fn run(
                     render_preview(&title, &prepared)
                 ));
             }
+            // Before it, a shutdown already requested fails the call with
+            // nothing written; after it, the call returns what it wrote
+            // (`docs/shutdown.md`).
+            state.commit()?;
             write(&root, &prepared)?;
             let mut applied = render_applied(&title, &prepared);
             // The files are written whatever the servers do next: one that

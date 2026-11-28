@@ -153,6 +153,24 @@ impl Server {
         }
     }
 
+    /// Wait for a line containing each of `needles`, in whatever order they
+    /// arrive, consuming every line up to the last of them. For lines from
+    /// two processes — structural's own and a server's it started — whose
+    /// order on the shared stderr is the scheduler's.
+    pub fn unordered_events(&self, needles: &[&str]) {
+        let deadline = Instant::now() + WAIT;
+        let mut missing = needles.to_vec();
+        while !missing.is_empty() {
+            let Ok(line) = self
+                .events
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            else {
+                panic!("stderr events {missing:?} within deadline");
+            };
+            missing.retain(|needle| !line.contains(needle));
+        }
+    }
+
     /// The stderr lines no `event` consumed, read to the end of the stream:
     /// for a process that has exited, everything it and its children
     /// printed that the test has not yet looked at.

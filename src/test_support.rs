@@ -72,6 +72,12 @@ pub(crate) fn reaped(pid: i32) {
 /// `textDocument/documentSymbol` arrives — the last message a launch
 /// exchanges with its server before it takes the workspace lock to
 /// publish.
+///
+/// `wedged` is a server that is alive and never finishes: it answers
+/// everything else, liveness probes included, but records `NEVER` for a
+/// `test/never` request and `SHUTDOWN` for a `shutdown` request and answers
+/// neither, so its graceful exit runs to the end of the grace window
+/// (`docs/shutdown.md`).
 pub(crate) const HOST_MOCK_PY: &str = r#"
 import json, os, sys, time
 
@@ -143,6 +149,8 @@ while True:
         elif msg["method"] == "textDocument/documentSymbol":
             note("SYMBOLS")
             reply(msg, None)
+        elif mode == "wedged" and msg["method"] in ("test/never", "shutdown"):
+            note("NEVER" if msg["method"] == "test/never" else "SHUTDOWN")
         else:
             reply(msg, None)
     elif "method" in msg:

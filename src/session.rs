@@ -11,6 +11,11 @@
 //! launch publishes under the guard and would otherwise wait on the caller
 //! that is waiting for it.
 //!
+//! A tool call runs through [`Session::call`], which also decides whether
+//! its answer can stand: one finished after the host's shutdown was
+//! requested is discarded, since the servers it asked may have stopped
+//! part-way (`docs/shutdown.md`).
+//!
 //! A session also carries the caller's **view**: the working directory it
 //! was bound with. The workspace is keyed by the project root above that
 //! directory, so two agents in sibling members of one cargo workspace
@@ -169,8 +174,38 @@ impl Session {
         self.workspace.warm(scope, None);
     }
 
+    /// Run one tool call: take the workspace as [`Session::acquire`] does,
+    /// run `body` under it, and return its answer — unless the host's
+    /// shutdown was requested before `body` returned, in which case a
+    /// successful answer is discarded and the call fails.
+    ///
+    /// Every tool goes through here, on every front end, which is why the
+    /// check is here and not at the steps it guards. A shutdown stops the
+    /// servers a call is talking to (`docs/shutdown.md`), and some steps of
+    /// a call read a server's error as that server declining — a
+    /// declaration hop that stands, an outline gap — so an answer finished
+    /// across a shutdown can be degraded without saying so. Errors pass
+    /// through unchanged: they are not answers. A call that has
+    /// [committed](Operation::commit) to writing files returns what it
+    /// wrote, whatever the shutdown state.
+    ///
+    /// The flag read here is set before any server is told to stop, so a
+    /// server error the call saw because of the shutdown is always seen
+    /// with the flag set.
+    pub fn call<T>(
+        &self,
+        path: Option<&str>,
+        language: Option<&str>,
+        body: impl FnOnce(&mut Operation<'_>) -> Result<T>,
+    ) -> Result<T> {
+        let mut operation = self.acquire(path, language)?;
+        let answer = body(&mut operation);
+        operation.finish(answer)
+    }
+
     /// Take the workspace for one call, starting whatever this call's scope
-    /// and language need first.
+    /// and language need first. A tool goes through [`Session::call`],
+    /// which takes this and decides whether the answer can stand.
     ///
     /// `path` is a tool's own relative scope, resolved against the view
     /// here, and `language` the tool's narrowing, so that starting servers
@@ -181,7 +216,11 @@ impl Session {
     /// would be waiting for itself. A `language` that no server here
     /// speaks, or that a file `path` contradicts, is an error before
     /// anything is asked ([`Workspace::check_language`]).
-    pub fn acquire(&self, path: Option<&str>, language: Option<&str>) -> Result<Operation<'_>> {
+    pub(crate) fn acquire(
+        &self,
+        path: Option<&str>,
+        language: Option<&str>,
+    ) -> Result<Operation<'_>> {
         let admission = self.workspace.admit()?;
         // Against the view, not the workspace root: an agent in
         // `crates/alpha` asking for `path: "src"` means its own `src`.
@@ -192,6 +231,7 @@ impl Session {
         Ok(Operation {
             workspace,
             view: self.view.clone(),
+            committed: false,
             _admission: admission,
         })
     }
@@ -204,10 +244,19 @@ impl Session {
     }
 }
 
+/// What a call that finished across a shutdown returns in place of its
+/// answer ([`Session::call`]).
+pub const DISCARDED: &str = "the host began shutting down before this call finished, so its servers \
+     may have stopped part-way; the answer was discarded rather than returned incomplete";
+
 /// Whole-call protection: release the workspace before returning admission.
 pub struct Operation<'a> {
     workspace: MutexGuard<'a, Workspace>,
     view: PathBuf,
+    /// Set by [`Operation::commit`]: the call has begun writing files, so
+    /// what it returns is what it did, and is returned whatever the
+    /// shutdown state.
+    committed: bool,
     _admission: swansong::Guard,
 }
 
@@ -218,6 +267,31 @@ impl Operation<'_> {
     /// the two differ whenever an agent works inside a larger project.
     pub fn view(&self) -> &Path {
         &self.view
+    }
+
+    /// Commit this call to writing files: an error, with nothing written,
+    /// if the host's shutdown has already been requested; otherwise from
+    /// here on [`Session::call`] returns the call's answer whatever the
+    /// shutdown state, because a caller must hear what was written. A
+    /// shutdown requested after this check waits for the writes, which are
+    /// the call's own local work (`docs/shutdown.md`).
+    pub fn commit(&mut self) -> Result<()> {
+        if self.workspace.stopping() {
+            bail!("the host is shutting down; nothing was written");
+        }
+        self.committed = true;
+        Ok(())
+    }
+
+    /// `answer`, or [`DISCARDED`] in place of a successful answer that was
+    /// not committed and finished after the shutdown was requested.
+    /// Consumes the operation, so the workspace and the admission are
+    /// released only after the check.
+    fn finish<T>(self, answer: Result<T>) -> Result<T> {
+        if answer.is_ok() && !self.committed && self.workspace.stopping() {
+            bail!(DISCARDED);
+        }
+        answer
     }
 }
 impl std::ops::Deref for Operation<'_> {

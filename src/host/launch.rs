@@ -275,7 +275,6 @@ impl Entry {
             drop(server);
             return;
         }
-        child.published();
         server.set_registration(child);
         workspace.publish(index, server);
         // A server serving in place of the candidates above it: the one

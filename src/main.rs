@@ -16,10 +16,10 @@
 //!
 //! Shutdown is best-effort graceful, escalated by the caller (`docs/shutdown.md`):
 //! on Unix, the first SIGINT/SIGTERM/SIGHUP requests a soft shutdown — new tool
-//! calls are refused, admitted ones may finish — and a second signal forces
-//! server teardown, interrupting even a call that is stuck waiting on a server
-//! that answers liveness probes but never finishes. Either way the process
-//! reaps every child it owns before exiting. Without signals — an MCP harness
+//! calls are refused, every server is asked to exit and killed after a short
+//! grace, and an admitted call returns once its server has gone — and a second
+//! signal skips what is left of the grace. Either way the process reaps every
+//! child it owns before exiting. Without signals — an MCP harness
 //! closing our stdin — the same `host.shutdown()` runs on the way out.
 //!
 //! What the host reports for the operator — a server that would not start, a

@@ -195,7 +195,9 @@ launcher that will not wake it.
 
 ## The launch path, and why the lock ordering is what it is
 
-`Session::acquire(path, language)` is one function on purpose: it takes
+`Session::acquire(path, language)` — crate-internal, reached through
+`Session::call`, which runs a tool body under it and decides whether the
+answer stands ([shutdown.md](shutdown.md)) — is one function on purpose: it takes
 admission, resolves the tool's relative `path` against the view,
 **activates** the servers that scope and language route to, and only then
 takes the workspace lock for the rest of the call — checking the

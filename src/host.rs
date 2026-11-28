@@ -437,9 +437,11 @@ impl Host {
         host
     }
 
-    /// Close admission and initiate best-effort graceful shutdown without waiting.
-    /// Already admitted tool calls may finish. Use `wait_shutdown` to reclaim
-    /// servers, and `force_shutdown` from another thread if grace has elapsed.
+    /// Close admission and start every server's graceful exit without waiting:
+    /// each is sent `shutdown` and killed when its grace window ends. An admitted
+    /// call's server requests fail by the end of that window, and its local
+    /// work — a rename's writes — finishes. Use `wait_shutdown` to reclaim servers, and
+    /// `force_shutdown` from another thread to skip what is left of the grace.
     pub fn request_shutdown(&self) {
         self.lifetime.stop();
     }
@@ -474,10 +476,15 @@ impl Host {
                 .collect();
             live.chain(detached).collect()
         };
-        for entry in entries {
-            let stopped = entry.lock().take_all();
-            drop(stopped);
-        }
+        // Every child was asked to stop when admission closed, so their grace
+        // windows already run side by side; taking every server out before
+        // dropping any keeps one workspace's joins from delaying the next
+        // workspace's lock.
+        let stopped: Vec<_> = entries
+            .iter()
+            .flat_map(|entry| entry.lock().take_all())
+            .collect();
+        drop(stopped);
     }
 
     /// Convenience soft request plus completion wait.
