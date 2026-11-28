@@ -512,8 +512,11 @@ fn a_real_watcher_yields_a_batch() {
         .expect("the watcher watched the scratch root");
     std::fs::write(dir.join("a.txt"), "x\n").unwrap();
     let (sender, receiver) = std::sync::mpsc::channel();
+    // An indefinite park: a timed one that expires before the platform
+    // delivers is an empty batch, the sweep's wake, and under load FSEvents
+    // can take longer than any short park. The receive below is the bound.
     std::thread::spawn(move || {
-        let _ = sender.send(source.next_batch(Some(Duration::from_millis(100))));
+        let _ = sender.send(source.next_batch(None));
     });
     let batch = receiver
         .recv_timeout(Duration::from_secs(10))
