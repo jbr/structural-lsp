@@ -7,6 +7,8 @@ newest release first, and what has landed since the last release under
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
 ### Changed
 - **`Session::call` replaces `Session::acquire` as the public way to run a call** (docs/shutdown.md): `acquire` is crate-internal, so an embedder's call cannot skip the shutdown check. Breaking for embedders that called `acquire`.
 - **Shutdown no longer waits on a server's work** (docs/shutdown.md): a soft shutdown asks every server to exit at once and kills it after a two-second grace (was five), all servers side by side, so an admitted call returns an error from its stopped server instead of holding the exit open.
