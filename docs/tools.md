@@ -226,8 +226,10 @@ names. The edit is the server's: structural normalizes a `WorkspaceEdit` into
 per-file text edits and file renames, locates them in the text it just read,
 and applies them — it never composes edits textually, and it always declines
 the server's own `workspace/applyEdit`. Writes are sequential, not
-transactional; a forced shutdown mid-apply reports failure without claiming a
-rollback ([shutdown.md](shutdown.md)).
+transactional: every file is written and moved before a server is told, so a
+server stopping mid-apply costs the re-sync, which the applied summary says,
+and a filesystem error part-way reports the step without claiming a rollback
+([shutdown.md](shutdown.md)).
 
 A server whose rename has a known blind spot declares a caveat
 (`rename_note` on the adapter, [servers.md](servers.md)); it rides as a

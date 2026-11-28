@@ -14,6 +14,7 @@ mod operator;
 mod outline;
 mod readiness_race;
 mod rename;
+mod rename_resync;
 mod responsive;
 mod routing;
 mod servers;

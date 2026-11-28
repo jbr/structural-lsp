@@ -7,6 +7,9 @@ newest release first, and what has landed since the last release under
 
 ## [Unreleased]
 
+### Fixed
+- **A rename's files are all written and moved before any server is told** (docs/tools.md): a server stopping or failing mid-apply no longer leaves later files unmoved; the applied summary says when the servers could not be re-synced.
+
 ## [0.2.1] - 2026-11-25
 
 ### Changed

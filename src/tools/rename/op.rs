@@ -106,8 +106,16 @@ pub(super) fn run(
                     render_preview(&title, &prepared)
                 ));
             }
-            apply(state, &root, &found.identity.server, &prepared)?;
-            Ok(render_applied(&title, &prepared))
+            write(&root, &prepared)?;
+            let mut applied = render_applied(&title, &prepared);
+            // The files are written whatever the servers do next: one that
+            // stops now (a shutdown, a crash) costs the re-sync, not the edit.
+            if let Err(error) = resync(state, &found.identity.server, &prepared) {
+                applied.push_str(&format!(
+                    "the files are written; the servers were not brought back in step: {error:#}\n"
+                ));
+            }
+            Ok(applied)
         }
     }
 }
@@ -193,11 +201,11 @@ fn prepare(
     })
 }
 
-/// Write the new texts, move the files, and bring every server back in
-/// step: a moved file is closed under its old path on whichever server
-/// owned it, then every owned document is re-synced and the target's
-/// server is waited for, so the next query sees the rename.
-fn apply(state: &mut Workspace, root: &Path, server: &str, prepared: &Prepared) -> Result<()> {
+/// Write the new texts and move the files. Nothing here talks to a server,
+/// so a server stopping mid-rename cannot leave the edit partly applied;
+/// only a filesystem error can, and the error names the step
+/// (`docs/tools.md`).
+fn write(root: &Path, prepared: &Prepared) -> Result<()> {
     for file in &prepared.files {
         std::fs::write(&file.path, &file.after)
             .with_context(|| format!("writing {}", file.display))?;
@@ -214,15 +222,44 @@ fn apply(state: &mut Workspace, root: &Path, server: &str, prepared: &Prepared) 
                 relative_display(root, to)
             )
         })?;
+    }
+    Ok(())
+}
+
+/// Bring every server back in step with what [`write`] did: a moved file
+/// is closed under its old path on whichever server owned it, then every
+/// owned document is re-synced and the target's server is waited for, so
+/// the next query sees the rename.
+///
+/// Every step is attempted whatever an earlier one did, so one server that
+/// stopped does not leave the others holding a moved file or stale text.
+/// The failures are reported together once all steps have run.
+fn resync(state: &mut Workspace, server: &str, prepared: &Prepared) -> Result<()> {
+    let mut failures: Vec<String> = Vec::new();
+    for FileRename { from, .. } in &prepared.renames {
         // Every running server, so any that owns the moved file forgets it.
         for index in 0..state.slots().len() {
-            if let Ok(server) = state.server_mut(index) {
-                server.moved(from)?;
+            if let Ok(server) = state.server_mut(index)
+                && let Err(error) = server.moved(from)
+            {
+                failures.push(format!("{}: {error:#}", server.name()));
             }
         }
     }
-    let server = server_named(state, server)?;
-    server.sync_owned()?;
-    server.wait_ready()?;
-    Ok(())
+    match server_named(state, server) {
+        Ok(server) => {
+            if let Err(error) = server.sync_owned() {
+                failures.push(format!("{}: {error:#}", server.name()));
+            }
+            if let Err(error) = server.wait_ready() {
+                failures.push(format!("{}: {error:#}", server.name()));
+            }
+        }
+        Err(error) => failures.push(format!("{server}: {error:#}")),
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        bail!("{}", failures.join("; "))
+    }
 }

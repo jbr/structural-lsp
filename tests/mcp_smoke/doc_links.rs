@@ -11,7 +11,7 @@ use std::process::Command;
 
 /// The scratch file the mocks rename in: an intra-doc link to `greet` in a
 /// doc comment, a call site, and the definition.
-const DOC_RS: &str = "\
+pub(crate) const DOC_RS: &str = "\
 /// Links [`greet`] for the docs.
 pub fn doc_me() -> usize {
     greet()
@@ -24,7 +24,7 @@ pub fn greet() -> usize {
 
 /// The JSON-RPC plumbing both mocks share: framed read and write, and a
 /// range shorthand. Each mock appends its own `while` dispatch loop.
-const PREAMBLE: &str = r#"
+pub(crate) const PREAMBLE: &str = r#"
 import json, sys
 
 def read_headers():
@@ -132,7 +132,7 @@ while True:
         sys.exit(0)
 "#;
 
-fn python() -> String {
+pub(crate) fn python() -> String {
     for candidate in [
         std::env::var("STRUCTURAL_TEST_PYTHON").ok(),
         Some("/opt/homebrew/bin/python3".into()),
@@ -155,7 +155,7 @@ fn python() -> String {
     panic!("no fast python3 found for the mock server")
 }
 
-fn quoted(what: &str) -> String {
+pub(crate) fn quoted(what: &str) -> String {
     format!("\"{}\"", what.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
@@ -214,7 +214,7 @@ fn action(
     .unwrap_or_else(|error| panic!("rename greet → {new_name} ({mode:?}): {error:#}"))
 }
 
-fn digest_of(preview: &str) -> String {
+pub(crate) fn digest_of(preview: &str) -> String {
     preview
         .lines()
         .find_map(|line| line.strip_prefix("digest: "))
