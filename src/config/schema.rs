@@ -10,6 +10,7 @@
 //! name, and the same text has to read right in both. Notes for implementers
 //! are `//`.
 
+use crate::discovery::skip::IgnorePatterns;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -52,6 +53,21 @@ pub struct Config {
     // this is where every workspace-level key lives (docs/observation.md).
     #[serde(default)]
     pub idle_eviction_secs: Option<u64>,
+    /// Directories to skip, as gitignore patterns relative to the project
+    /// root, as in `["/generated/", "fixtures/large/"]`. A skipped directory
+    /// is not scanned for the project's languages, not tracked for changes,
+    /// and not listed by a directory outline, and rust-analyzer is told to
+    /// leave it out. Hidden directories are always skipped. Inside a git
+    /// repository, so is every directory git ignores, and these patterns
+    /// are checked first: a directory git ignores is kept when a `!`
+    /// pattern matches it, as in `["!/generated/"]`. Outside a git
+    /// repository, common build and dependency directories such as `target`
+    /// and `node_modules` are skipped by name. Default: none.
+    // The skip rule's second step (docs/discovery.md), compiled by
+    // `Config::ignore_patterns`. A pub field so an embedder's source can
+    // wrap `Config::load` and add its own patterns.
+    #[serde(default)]
+    pub ignore: Vec<String>,
 }
 
 impl Config {
@@ -61,6 +77,12 @@ impl Config {
         self.idle_eviction_secs
             .map(Duration::from_secs)
             .unwrap_or(DEFAULT_IDLE_EVICTION)
+    }
+
+    /// The `ignore` patterns, compiled; a pattern that does not parse is an
+    /// error naming it.
+    pub fn ignore_patterns(&self) -> anyhow::Result<IgnorePatterns> {
+        IgnorePatterns::new(&self.ignore)
     }
 }
 

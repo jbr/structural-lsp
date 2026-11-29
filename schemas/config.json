@@ -62,6 +62,14 @@
       "minimum": 0,
       "type": "integer"
     },
+    "ignore": {
+      "default": [],
+      "description": "Directories to skip, as gitignore patterns relative to the project\nroot, as in `[\"/generated/\", \"fixtures/large/\"]`. A skipped directory\nis not scanned for the project's languages, not tracked for changes,\nand not listed by a directory outline, and rust-analyzer is told to\nleave it out. Hidden directories are always skipped. Inside a git\nrepository, so is every directory git ignores, and these patterns\nare checked first: a directory git ignores is kept when a `!`\npattern matches it, as in `[\"!/generated/\"]`. Outside a git\nrepository, common build and dependency directories such as `target`\nand `node_modules` are skipped by name. Default: none.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "servers": {
       "additionalProperties": {
         "$ref": "#/$defs/ServerEntry"

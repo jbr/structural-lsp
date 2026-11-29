@@ -37,6 +37,7 @@ pending-acceptance = []
 [dependencies]
 anyhow = "1"
 clap = "4.6"
+ignore = "0.4"
 lsp-types = "0.97"
 mcplease = "0.6.0"
 notify = "9.0.0"

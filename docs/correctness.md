@@ -131,11 +131,14 @@ the **query boundary** first: each server that would answer is brought up
 to the tree before any index is read.
 
 Each server keeps a **census** — a stat (modification time and length) of
-every file of its languages, walked as the evidence scan walks
-([discovery.md](discovery.md)) — taken before its process is spawned and
-re-taken at every boundary. A file created or written since the last
-census is pushed with the text just read, exactly as a file-scoped query
-pushes its file, and is owned from then on. A file gone from the census
+every file of its languages, walked as the evidence scan walks, skipping
+the same directories ([discovery.md](discovery.md)) — taken before its
+process is spawned and re-taken at every boundary. The first census also
+holds the directories its walk skipped, which the adapter can ask the
+server to leave out at `initialize` ([servers.md](servers.md)). A file
+created or written since the last census is pushed with the text just
+read, exactly as a file-scoped query pushes its file, and is owned from
+then on. A file gone from the census
 is closed if owned and told to the server as deleted. There is no content
 to push for a deletion, so whether the server's index has applied it by
 the time it answers is the server's: rust-analyzer applies a deleted file
@@ -161,9 +164,9 @@ its content rather than its stamp is compared.
 The watcher's delivered events are told to the servers after the
 reconciliation, as `workspace/didChangeWatchedFiles` — reduced to each
 path's state now, never for a document the server holds or for a path
-under a directory the evidence scan skips, and re-stated in full after
-the watcher reports lost events. That is what reaches the files no
-census covers — manifests, configuration, files outside a server's
+under a directory a walk of the tree skips ([discovery.md](discovery.md)),
+and re-stated in full, skipping the same directories, after the watcher
+reports lost events. That is what reaches the files no census covers — manifests, configuration, files outside a server's
 languages — and those ride on delivery: a `Cargo.toml` edited just
 before a query may not be seen by it. The notification is sent on top
 of each server's own watching, not instead of it: the client does not

@@ -26,6 +26,7 @@
 //! No server-specific string belongs anywhere else.
 
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -127,7 +128,22 @@ pub trait Adapter: Send + Sync {
         json!({})
     }
 
-    /// The `experimental` block of the client capabilities, or `Null`.
+    /// The `initializationOptions` under which this server leaves
+    /// `directories` out of what it reads and watches, merged over
+    /// [`Adapter::initialization_options`] ([`merge_options`]). `Null`,
+    /// the default, adds nothing.
+    ///
+    /// `directories` are the ones the census before the spawn skipped —
+    /// hidden, matched by the workspace's `ignore` patterns, ignored by
+    /// git, or named in the fallback list (`docs/discovery.md`) — relative
+    /// to the root the server is told, sorted, each the topmost of what it
+    /// leaves out. A server that walks the tree itself does so with its own
+    /// rule, and this is how it is handed structural's (docs/servers.md).
+    fn skip_options(&self, directories: &[PathBuf]) -> Value {
+        let _ = directories;
+        Value::Null
+    }
+
     /// What to answer this server's `workspace/configuration` request
     /// with. `Null` is "no opinion".
     ///
@@ -140,6 +156,7 @@ pub trait Adapter: Send + Sync {
         Value::Null
     }
 
+    /// The `experimental` block of the client capabilities, or `Null`.
     fn experimental_capabilities(&self) -> Value {
         Value::Null
     }
@@ -407,6 +424,27 @@ pub fn builtins() -> Vec<Arc<dyn Adapter>> {
     ]
 }
 
+/// Merge `over` into `base`: objects key by key, at any depth, and any
+/// other value in `over` replacing what `base` holds. A `Null` `over`
+/// leaves `base` as it is, so an adapter hook with nothing to say adds
+/// nothing.
+pub fn merge_options(base: &mut Value, over: Value) {
+    match (base, over) {
+        (_, Value::Null) => {}
+        (Value::Object(base), Value::Object(over)) => {
+            for (key, value) in over {
+                match base.get_mut(&key) {
+                    Some(existing) => merge_options(existing, value),
+                    None => {
+                        base.insert(key, value);
+                    }
+                }
+            }
+        }
+        (base, over) => *base = over,
+    }
+}
+
 /// The language id a path's extension maps to, per this list of languages.
 pub fn language_for<'a>(languages: &'a [Language], path: &std::path::Path) -> Option<&'a Language> {
     let extension = path.extension()?.to_str()?;
@@ -416,88 +454,4 @@ pub fn language_for<'a>(languages: &'a [Language], path: &std::path::Path) -> Op
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn standard_capabilities_never_advertise_workspace_folders() {
-        let capabilities = standard_capabilities(&["utf-16"], Value::Null);
-        assert!(
-            capabilities
-                .pointer("/workspace/workspaceFolders")
-                .is_none()
-        );
-        assert!(capabilities.get("experimental").is_none());
-        assert_eq!(
-            capabilities.pointer("/general/positionEncodings"),
-            Some(&json!(["utf-16"]))
-        );
-        let with = standard_capabilities(&["utf-8", "utf-16"], json!({ "x": true }));
-        assert_eq!(with.pointer("/experimental/x"), Some(&json!(true)));
-    }
-
-    #[test]
-    fn an_outline_container_may_be_selected_with_more_than_its_name() {
-        struct Generic;
-        impl Adapter for Generic {
-            fn name(&self) -> &str {
-                "generic"
-            }
-            fn command(&self) -> Vec<String> {
-                vec!["generic".to_string()]
-            }
-            fn languages(&self) -> Vec<Language> {
-                vec![Language::new("r", &["R"])]
-            }
-        }
-        let container = |name: &str, selected: &str| Generic.outline_container(name, selected);
-
-        // The name alone, and the name inside a wider selection: R's
-        // `languageserver` selects the assignment that defines the class.
-        assert_eq!(container("Config", "Config"), Some("Config".to_string()));
-        assert_eq!(
-            container("Config", "Config <- setRefClass("),
-            Some("Config".to_string())
-        );
-
-        // A selection that does not name the node is a disagreement, and a
-        // longer identifier that merely contains the name is not an
-        // occurrence of it.
-        assert_eq!(container("Config", "Other"), None);
-        assert_eq!(container("Item", "Item2"), None);
-        assert_eq!(container("Item", "an_Item"), None);
-
-        // Twice is undecidable rather than the first one.
-        assert_eq!(container("Config", "Config <- f(Config)"), None);
-    }
-
-    #[test]
-    fn language_lookup_is_by_extension() {
-        let languages = vec![Language::new("python", &["py", "pyi"])];
-        assert_eq!(
-            language_for(&languages, std::path::Path::new("/x/a.pyi")).map(|l| l.id.as_str()),
-            Some("python")
-        );
-        assert!(language_for(&languages, std::path::Path::new("/x/a.rs")).is_none());
-        assert!(language_for(&languages, std::path::Path::new("/x/Makefile")).is_none());
-    }
-
-    #[test]
-    fn a_language_answers_to_its_id_and_its_extensions() {
-        let python = Language::new("python", &["py", "pyi"]);
-        for asked in [
-            "python", "Python", "PYTHON", "py", ".py", "pyi", ".PYI", " py ",
-        ] {
-            assert!(python.answers_to(asked), "{asked}");
-        }
-        // Not a prefix, not another language, and the dot belongs only to
-        // an extension.
-        for asked in ["pyth", "rust", "rs", ".python", "", "."] {
-            assert!(!python.answers_to(asked), "{asked}");
-        }
-        let typescript = Language::new("typescript", &["ts", "mts", "cts"]);
-        assert!(typescript.answers_to("ts"));
-        assert!(typescript.answers_to("TypeScript"));
-        assert!(!typescript.answers_to("tsx"));
-    }
-}
+mod tests;

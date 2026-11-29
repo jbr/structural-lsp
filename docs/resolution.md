@@ -206,9 +206,9 @@ miss as an absent name. The note names the directory, the extensions it
 holds, and the unserved ones with the running servers — routing, not
 absence. Served-ness is what the query observed (running servers), since a
 configured server that is down serves nothing either. The extensions come
-from the discovery budget walk, so build and hidden directories are
-skipped; the note appears only on a total miss, never alongside fuzzy or
-container-narrowable candidates.
+from the discovery budget walk, so what every walk of the tree skips is
+skipped ([discovery.md](discovery.md)); the note appears only on a total
+miss, never alongside fuzzy or container-narrowable candidates.
 
 A server that advertised an index, was asked, and has answered nothing all
 session carries its own note: the server started but may not be configured

@@ -20,6 +20,7 @@ a command and its languages:
 | `name`, `command`, `install_hint` | how to launch it, and what to tell a user when it is missing |
 | `languages` | `Language { id, extensions }` — the routing rule's input |
 | `initialization_options`, `experimental_capabilities`, `client_capabilities`, `position_encodings` | what to say at `initialize` |
+| `skip_options` | `initializationOptions` that leave out the directories the first census skipped, merged over `initialization_options` ([discovery.md](discovery.md)) |
 | `readiness_policy` | an extra, server-specific readiness condition |
 | `symbol_query` | rewriting a `workspace/symbol` query |
 | `symbol_result_cap` | the most `workspace/symbol` results this server returns; an answer of that many is a prefix of the matches ([resolution.md](resolution.md)) |
@@ -120,6 +121,33 @@ every query waits behind ([correctness.md](correctness.md)). Both measured
 on 1.101.0-nightly against a crate with a build script: with them, all
 output lands under `target/rust-analyzer` and no check runs.
 
+Its `skip_options` sets `files.excludeDirs` to the directories the census
+before its spawn skipped ([discovery.md](discovery.md)), relative to the
+workspace root, which rust-analyzer joins onto the root it was told.
+`LspServer`'s handshake merges them over its other options
+(`merge_options`), and a `[servers.rust-analyzer]` override delegates to
+the built-in for them as for every other option. rust-analyzer reads no
+`.gitignore`: by itself it leaves out only each package's `.git` and
+`target`. Its loader walks each root following symlinks and asks its
+watcher to watch every symlinked directory it meets, because FSEvents does
+not follow symlinks; on macOS, `notify` stops the FSEvents stream and
+starts a new one over every path watched so far on each such call, so the
+cost is quadratic in the number of symlinked directories, and every stream
+that fails to start is logged as `notify error: unable to start FSEvent
+stream`. In a checkout with about 18,000 symlinked directories in
+gitignored places — pnpm `node_modules`, one under `web/` and more in the
+nested worktrees of a gitignored state directory — rust-analyzer ran at
+92% CPU for over 27 minutes, printing that warning several times a
+second. The list holds at most `FILE_BUDGET` directories, and none past
+the point where a census stopped at the file budget. A source file in a
+skipped directory is not loaded either — a module included by `#[path]`
+from a git-ignored directory goes unresolved — and such a directory is
+kept by a `!` pattern in `ignore`. Both measured on 1.102.0-nightly by
+`rust_analyzer_leaves_out_what_git_ignores_and_reads_what_a_pattern_keeps`.
+A `.cargo` directory, hidden and so skipped, is left out of the list:
+rust-analyzer reloads the workspace when `.cargo/config.toml` changes, and
+it sees only changes to files it has loaded.
+
 It advertises `serverStatusNotification`, which
 the `Quiescence` policy observes, and `hoverRange`, which is what lets
 `view = "type"` answer with the type of a whole expression rather than the
@@ -202,6 +230,8 @@ read. A test pins the file to the types (`../process/testing.md`).
 ```toml
 idle-eviction-secs = 1800        # workspace-level: release a server no
                                  # query or bind has addressed for this long
+ignore = ["/fixtures/large/", "!/generated/"]  # workspace-level: skip
+                                 # or keep, before git's own rules
 
 [servers.rust-analyzer]          # a built-in's name: override it
 command = ["/opt/ra/rust-analyzer"]
@@ -215,6 +245,18 @@ extensions = { go = ["go"] }     # or spell them out
 [servers.pyright]
 disabled = true                  # not in this project, built-in or not
 ```
+
+`ignore` holds gitignore patterns, rooted at the workspace root, that
+every walk of the tree judges before git's own rules
+([discovery.md](discovery.md)): a directory is skipped on a match, and one
+git ignores is kept on a `!` match. It is a public `Vec<String>` on
+`Config`, so an embedder adds its own by wrapping `Config::load` in its
+source —
+`|root| { let mut config = Config::load(root)?;
+config.ignore.push("/.state/".into()); Ok(config) }` — and the
+workspace's patterns are the file's and the embedder's together. They are
+compiled when the workspace is built, and one that does not parse is the
+workspace's configuration error.
 
 This file is the **override layer** over the server catalogue
 (`discovery.md`), not the whole configuration. Naming a server configures
@@ -241,7 +283,8 @@ fresh session about a symbol plainly in the tree.
 So a launcher opens **one** file before the server is published:
 `LspServer::warm_index`, gated on the advertised `workspaceSymbolProvider`,
 picking the first file the adapter serves in a bounded, deterministic walk
-(`src/lsp/server/warm.rs`). Any file will do — opening one makes symbols
+that skips what every walk of the tree skips ([discovery.md](discovery.md);
+`src/lsp/server/warm.rs`). Any file will do — opening one makes symbols
 defined in files never opened resolve — so the cost is one file read per
 server, not one per file in the tree.
 
@@ -323,7 +366,10 @@ server keeps whatever measurement it carries.
 ## `LspServer`: one running server of any kind
 
 `LspServer::spawn` produces a `Spawning` — a child that exists and can be
-stopped but has not yet handshaken — and `Spawning::initialize` completes it.
+stopped but has not yet handshaken — and `Spawning::initialize` completes it
+(`src/lsp/server/spawning.rs`). It takes the workspace's compiled `ignore`
+patterns, which every census of the server's tree walks with, and takes
+the first census before the process exists.
 The split is what lets shutdown reach a child mid-handshake
 ([shutdown.md](shutdown.md)). `LspServer::start` is the convenience of both,
 for the paths that do not need the seam.

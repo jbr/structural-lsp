@@ -15,8 +15,13 @@
 //! census that recorded it is treated as changed by the next one: it is
 //! pushed once, and owned from then on, where its content rather than its
 //! stamp is compared (`git`'s answer to the same problem).
+//!
+//! The census taken before a server's process exists also holds the
+//! directories its walk skipped, which an adapter can ask its server to
+//! leave out (`docs/servers.md`).
 
-use crate::discovery::evidence::{FILE_BUDGET, skipped};
+use crate::discovery::evidence::FILE_BUDGET;
+use crate::discovery::skip::{IgnorePatterns, Skipping};
 use crate::lsp::adapter::{Adapter, language_for};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -44,6 +49,10 @@ pub(crate) struct Census {
     /// The walk stopped at the evidence scan's budget, so files past it
     /// are not in the census and their changes are not seen.
     truncated: bool,
+    /// The directories the walk skipped, sorted. Each is topmost — the
+    /// walk never reaches anything under a directory it skipped — and
+    /// there are at most [`FILE_BUDGET`] of them.
+    skipped: Vec<PathBuf>,
 }
 
 /// What differs between two censuses.
@@ -58,16 +67,18 @@ pub(crate) struct Changes {
 impl Census {
     /// Stamp every file under `root` the adapter serves, walking as the
     /// evidence scan does: the same skipped directories, symlinked
-    /// directories not followed, unreadable entries skipped, and the same
-    /// file budget (`docs/discovery.md`).
-    pub(crate) fn take(root: &Path, adapter: &dyn Adapter) -> Self {
+    /// directories not followed, unreadable entries passed over, and the
+    /// same file budget (`docs/discovery.md`).
+    pub(crate) fn take(root: &Path, adapter: &dyn Adapter, patterns: &IgnorePatterns) -> Self {
         let languages = adapter.languages();
+        let mut skipping = Skipping::new(root, patterns);
         // Read before the walk: a write during the walk then lands after
         // `taken_at`, inside the racy window or past it.
         let taken_at = SystemTime::now();
         let mut stamps = HashMap::new();
         let mut truncated = false;
         let mut files_seen = 0usize;
+        let mut skipped = Vec::new();
         let mut pending = vec![root.to_path_buf()];
         'walk: while let Some(directory) = pending.pop() {
             let Ok(entries) = std::fs::read_dir(&directory) else {
@@ -80,8 +91,11 @@ impl Census {
                 // `file_type` does not follow links: a symlinked directory
                 // is neither branch, and is not followed.
                 if kind.is_dir() {
-                    if !skipped(&entry.file_name().to_string_lossy()) {
-                        pending.push(entry.path());
+                    let path = entry.path();
+                    if !skipping.skipped(&path) {
+                        pending.push(path);
+                    } else if skipped.len() < FILE_BUDGET {
+                        skipped.push(path);
                     }
                 } else if kind.is_file() {
                     if files_seen >= FILE_BUDGET {
@@ -106,10 +120,12 @@ impl Census {
                 }
             }
         }
+        skipped.sort();
         Self {
             taken_at,
             stamps,
             truncated,
+            skipped,
         }
     }
 
@@ -148,6 +164,15 @@ impl Census {
 
     pub(crate) fn truncated(&self) -> bool {
         self.truncated
+    }
+
+    /// The directories this census's walk skipped, relative to `root`.
+    pub(crate) fn skipped_under(&self, root: &Path) -> Vec<PathBuf> {
+        self.skipped
+            .iter()
+            .filter_map(|directory| directory.strip_prefix(root).ok())
+            .map(Path::to_path_buf)
+            .collect()
     }
 }
 

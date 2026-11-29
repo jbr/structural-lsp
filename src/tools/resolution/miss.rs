@@ -14,8 +14,8 @@ use std::path::Path;
 /// A directory scope asks every running server by design
 /// (`Workspace::select`), so a miss over an unserved tree reads as an
 /// absent name. The scan is the discovery budget walk (`Sources::scan`):
-/// presence claims hold under truncation, and build and hidden directories
-/// are skipped. Served-ness is what the query observed — running servers —
+/// presence claims hold under truncation, and it skips what every walk of
+/// the tree skips (docs/discovery.md). Served-ness is what the query observed — running servers —
 /// rather than what is configured: a configured server that is down serves
 /// nothing either, and the note names running servers so the two cases read
 /// the same way (`docs/resolution.md`). Only the servers asked: a
@@ -27,7 +27,7 @@ pub(super) fn directory_languages_note(
     root: &Path,
     dir: &Path,
 ) -> String {
-    let sources = Sources::scan(dir);
+    let sources = Sources::scan(dir, state.skipping());
     let contained: Vec<String> = sources.by_extension.keys().cloned().collect();
     if contained.is_empty() {
         return String::new();

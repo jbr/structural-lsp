@@ -79,6 +79,29 @@ pub struct Vcs {
     pub kind: &'static str,
 }
 
+impl Vcs {
+    /// The repository rooted at `directory` itself, when it holds one of
+    /// [`VCS_DIRECTORIES`] as a file or a directory.
+    fn at(directory: &Path) -> Option<Self> {
+        VCS_DIRECTORIES
+            .iter()
+            .find(|(name, _)| directory.join(name).exists())
+            .map(|(_, kind)| Self {
+                path: directory.to_path_buf(),
+                kind,
+            })
+    }
+
+    /// The nearest repository at or above `directory`, as
+    /// [`Ancestry::gather`] finds it.
+    pub fn nearest(directory: &Path) -> Option<Self> {
+        directory
+            .ancestors()
+            .take(ANCESTOR_LIMIT)
+            .find_map(Self::at)
+    }
+}
+
 /// A project marker found above (or at) the working directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Marker {
@@ -170,15 +193,8 @@ impl Ancestry {
         // instead would invert that inner order.
         let mut by_directory: Vec<Vec<Marker>> = Vec::new();
         for directory in cwd.ancestors().take(ANCESTOR_LIMIT) {
-            if vcs.is_none()
-                && let Some((_, kind)) = VCS_DIRECTORIES
-                    .iter()
-                    .find(|(name, _)| directory.join(name).exists())
-            {
-                vcs = Some(Vcs {
-                    path: directory.to_path_buf(),
-                    kind,
-                });
+            if vcs.is_none() {
+                vcs = Vcs::at(directory);
             }
             let found: Vec<Marker> = PROJECT_MARKERS
                 .iter()

@@ -25,6 +25,7 @@
 //!   part vanish without trace.
 
 use super::roots::Ancestry;
+use super::skip::{IgnorePatterns, Skipping};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -33,34 +34,6 @@ use std::path::Path;
 /// Sized so that the extension mix of any ordinary project is settled long
 /// before it is reached, and so that a scan of something pathological ends.
 pub const FILE_BUDGET: usize = 20_000;
-
-/// Directories never descended into: build output, dependency trees, and
-/// version-control internals. Their contents describe a toolchain's
-/// bookkeeping rather than what the project is written in — `node_modules`
-/// alone would make almost any tree look like a JavaScript project.
-pub const SKIPPED_DIRECTORIES: &[&str] = &[
-    ".git",
-    ".hg",
-    ".svn",
-    ".jj",
-    "node_modules",
-    "target",
-    "build",
-    "dist",
-    "vendor",
-    "venv",
-    ".venv",
-    ".tox",
-    "__pycache__",
-    ".mypy_cache",
-    ".pytest_cache",
-    "zig-cache",
-    "zig-out",
-    ".stack-work",
-    "_build",
-    "Pods",
-    ".gradle",
-];
 
 /// The extensions a tree contains, with how many files carry each.
 ///
@@ -80,18 +53,18 @@ pub struct Sources {
 }
 
 impl Sources {
-    /// Walk `root` downwards, skipping [`SKIPPED_DIRECTORIES`] and hidden
-    /// directories.
+    /// Walk `start` downwards, not descending into the directories
+    /// `skipping` skips (`super::skip`).
     ///
-    /// Directories that cannot be read are skipped rather than failing the
-    /// scan, for the same reason the upward walk skips them: an unreadable
-    /// directory is a permissions fact about someone else's files, and the
-    /// evidence from the rest of the tree is still usable.
-    pub fn scan(root: &Path) -> Self {
+    /// Directories that cannot be read are passed over rather than failing
+    /// the scan, for the same reason the upward walk passes over them: an
+    /// unreadable directory is a permissions fact about someone else's
+    /// files, and the evidence from the rest of the tree is still usable.
+    pub fn scan(start: &Path, mut skipping: Skipping) -> Self {
         let mut sources = Sources::default();
         // Explicit stack rather than recursion: a deep or symlinked tree
         // should exhaust a budget, not the call stack.
-        let mut pending = vec![root.to_path_buf()];
+        let mut pending = vec![start.to_path_buf()];
         while let Some(directory) = pending.pop() {
             let Ok(entries) = std::fs::read_dir(&directory) else {
                 continue;
@@ -106,10 +79,11 @@ impl Sources {
                     // Symlinked directories are not followed: a link into
                     // a parent makes the walk unbounded, and a link out of
                     // the tree counts files that are not this project's.
-                    if kind.is_symlink() || skipped(&name) {
+                    let path = entry.path();
+                    if kind.is_symlink() || skipping.skipped(&path) {
                         continue;
                     }
-                    pending.push(entry.path());
+                    pending.push(path);
                 } else if kind.is_file() {
                     if sources.files_seen >= FILE_BUDGET {
                         sources.truncated = true;
@@ -129,13 +103,6 @@ impl Sources {
     pub fn count(&self, extension: &str) -> usize {
         self.by_extension.get(extension).copied().unwrap_or(0)
     }
-}
-
-/// A directory the scan does not descend into. Hidden directories are
-/// skipped wholesale: `.git` and friends are named above, and the rest are
-/// tool state rather than a project's sources.
-pub(crate) fn skipped(name: &str) -> bool {
-    name.starts_with('.') || SKIPPED_DIRECTORIES.contains(&name)
 }
 
 /// The lowercased extension of a file name, or `None` for a name with no
@@ -164,10 +131,13 @@ pub struct Evidence {
 }
 
 impl Evidence {
-    /// Read the tree above and below `cwd`.
-    pub fn gather(cwd: &Path) -> Self {
+    /// Read the tree above and below `cwd`, skipping what the workspace's
+    /// `ignore` patterns and git's rules skip under the root the ancestry
+    /// implies.
+    pub fn gather(cwd: &Path, patterns: &IgnorePatterns) -> Self {
         let ancestry = Ancestry::gather(cwd);
-        let sources = Sources::scan(&ancestry.root().path);
+        let root = ancestry.root().path;
+        let sources = Sources::scan(&root, Skipping::new(&root, patterns));
         Self { ancestry, sources }
     }
 

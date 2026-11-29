@@ -14,6 +14,7 @@
 
 use crate::clock::{Clock, SystemClock};
 use crate::config::{self, Config};
+use crate::discovery::skip::IgnorePatterns;
 use crate::lsp::server::LspServer;
 use crate::operator::{Operator, Stderr};
 use crate::workspace::{ServerSlot, SlotState, Workspace, canonical_root};
@@ -65,17 +66,6 @@ impl std::fmt::Display for AgentId {
     }
 }
 
-/// One workspace and the agents interested in it.
-///
-/// The workspace sits behind its own lock, so a query holds only this
-/// workspace — never the host — and two workspaces proceed independently. An
-/// interested set that empties releases the workspace; a live [`Session`]
-/// holds an `Arc` to this entry, so an operation already under way is never
-/// cut short by a release.
-///
-/// The root and the slots are held out here, unlocked, so a launch can read
-/// them and move a server's lifecycle without the workspace lock — which is
-/// exactly what publication needs that lock for.
 /// The host's shared lifetime: the shutdown manager every launch takes a
 /// guard from, and the flag that says no launch may start.
 ///
@@ -93,8 +83,23 @@ pub(crate) mod observation;
 /// Maximum publication lock wait; this is not a shutdown grace timer.
 pub const DEFAULT_PUBLISH_BOUND: Duration = Duration::from_secs(30);
 
+/// One workspace and the agents interested in it.
+///
+/// The workspace sits behind its own lock, so a query holds only this
+/// workspace — never the host — and two workspaces proceed independently. An
+/// interested set that empties releases the workspace; a live [`Session`]
+/// holds an `Arc` to this entry, so an operation already under way is never
+/// cut short by a release.
+///
+/// The root and the slots are held out here, unlocked, so a launch can read
+/// them and move a server's lifecycle without the workspace lock — which is
+/// exactly what publication needs that lock for.
 pub(crate) struct Entry {
     root: PathBuf,
+    /// The workspace's compiled `ignore` patterns, held out here with the
+    /// root so a launch hands them to the server it starts without the
+    /// workspace lock (`docs/discovery.md`).
+    ignore: IgnorePatterns,
     workspace: Mutex<Workspace>,
     interested: Mutex<BTreeSet<AgentId>>,
     /// The workspace's slots, copied so the launch and demand paths read
@@ -141,10 +146,12 @@ impl Entry {
         operator: Arc<dyn Operator>,
     ) -> Self {
         let root = workspace.root().to_path_buf();
+        let ignore = workspace.ignore_patterns().clone();
         let idle_eviction = workspace.idle_eviction();
         let slots = Mutex::new(workspace.slots().to_vec());
         let entry = Self {
             root,
+            ignore,
             workspace: Mutex::new(workspace),
             interested: Mutex::new(BTreeSet::new()),
             slots,
@@ -159,10 +166,6 @@ impl Entry {
         entry
     }
 
-    /// Lock the workspace for one operation. A panic while holding the lock
-    /// poisons it, but the workspace's own invariants are re-established by
-    /// the next `sync_owned`, so the poison is ignored rather than failing
-    /// every later call.
     /// The workspace lock, or `None` if it is still held when `bound` passes.
     ///
     /// `std::sync::Mutex` offers no timed acquisition, so this polls. Polling
@@ -195,6 +198,10 @@ impl Entry {
         self.lifetime.admit()
     }
 
+    /// Lock the workspace for one operation. A panic while holding the lock
+    /// poisons it, but the workspace's own invariants are re-established by
+    /// the next `sync_owned`, so the poison is ignored rather than failing
+    /// every later call.
     pub(crate) fn lock(&self) -> MutexGuard<'_, Workspace> {
         self.workspace
             .lock()

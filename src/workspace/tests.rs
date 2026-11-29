@@ -96,6 +96,55 @@ fn a_disabled_entry_is_never_validated() {
 }
 
 #[test]
+fn a_directory_the_ignore_patterns_skip_calls_for_no_server() {
+    let files = [
+        ("Cargo.toml", ""),
+        ("src/lib.rs", ""),
+        ("tools-scratch/probe.py", ""),
+    ];
+    let both = workspace("ignore-absent", &files, "");
+    assert_eq!(slot_names(&both), ["pyright", "rust-analyzer"]);
+    let skipped = workspace("ignore-present", &files, "ignore = [\"/tools-scratch/\"]\n");
+    assert_eq!(skipped.config_error(), None);
+    assert_eq!(slot_names(&skipped), ["rust-analyzer"]);
+}
+
+#[test]
+fn an_ignore_pattern_that_does_not_parse_is_a_configuration_error() {
+    let broken = workspace(
+        "ignore-broken",
+        &[("Cargo.toml", ""), ("src/lib.rs", "")],
+        "ignore = [\"{unclosed\"]\n",
+    );
+    let error = broken.config_error().expect("the pattern is refused");
+    assert!(error.contains("`{unclosed`"), "{error}");
+    assert!(broken.slots().is_empty());
+}
+
+/// An embedder adds its own patterns by wrapping `Config::load`, and the
+/// workspace skips them as it skips the file's.
+#[test]
+fn an_embedders_source_adds_ignore_patterns_to_the_files() {
+    let tree = crate::test_support::ScratchTree::new("ignore-source");
+    tree.file("Cargo.toml", "");
+    tree.file("src/lib.rs", "");
+    tree.file("state-dir/app.py", "");
+    let source: crate::config::Source = Arc::new(|root: &Path| {
+        let mut config = crate::config::Config::load(root)?;
+        config.ignore.push("/state-dir/".to_string());
+        Ok(config)
+    });
+    let workspace = Workspace::new(
+        tree.path().to_path_buf(),
+        &source,
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(crate::clock::SystemClock),
+        Arc::new(crate::host::observation::Pending::new()),
+    );
+    assert_eq!(slot_names(&workspace), ["rust-analyzer"]);
+}
+
+#[test]
 fn a_configured_server_is_planned_from_the_languages_it_declares() {
     let go = workspace(
         "go",

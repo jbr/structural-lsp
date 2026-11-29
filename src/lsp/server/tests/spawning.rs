@@ -104,7 +104,12 @@ fn a_spawned_server_dropped_before_its_handshake_is_reaped() {
         eprintln!("skipping: python3 not available");
         return;
     };
-    let spawning = LspServer::spawn(Arc::clone(&scratch.adapter), &scratch.root).unwrap();
+    let spawning = LspServer::spawn(
+        Arc::clone(&scratch.adapter),
+        &scratch.root,
+        &IgnorePatterns::default(),
+    )
+    .unwrap();
     let pid = scratch.pid();
     assert!(exists(pid), "the child is running before the drop");
     drop(spawning);
@@ -132,7 +137,12 @@ fn a_failed_handshake_reaps_its_child_before_returning() {
         } else {
             scratch.root.clone()
         };
-        let spawning = LspServer::spawn(Arc::clone(&scratch.adapter), &root).unwrap();
+        let spawning = LspServer::spawn(
+            Arc::clone(&scratch.adapter),
+            &root,
+            &IgnorePatterns::default(),
+        )
+        .unwrap();
         let pid = scratch.pid();
         let error = match spawning.initialize() {
             Ok(_) => panic!("{tag}: the handshake was arranged to fail"),
@@ -141,4 +151,53 @@ fn a_failed_handshake_reaps_its_child_before_returning() {
         assert!(error.contains(expected), "{tag}: {error}");
         reaped(pid);
     }
+}
+
+/// The directories the census before the spawn skipped reach the server
+/// in `initialize`, relative to its root, merged into the options of the
+/// adapter they came through: here an override of rust-analyzer whose
+/// command is the mock, so the frame is the one a real launch sends.
+#[test]
+fn initialize_tells_the_server_what_the_census_skipped() {
+    let Some(scratch) = scratch("excludes", None) else {
+        eprintln!("skipping: python3 not available");
+        return;
+    };
+    std::fs::create_dir_all(scratch.root.join(".git")).unwrap();
+    std::fs::write(scratch.root.join(".gitignore"), "generated-out/\n").unwrap();
+    std::fs::create_dir_all(scratch.root.join("web/generated-out")).unwrap();
+    std::fs::create_dir_all(scratch.root.join("src")).unwrap();
+    let rust_analyzer: Arc<dyn Adapter> = Arc::new(crate::lsp::adapter::configured::Configured {
+        name: "rust-analyzer".to_string(),
+        command: scratch.adapter.command(),
+        languages: vec![Language::new("rust", &["rs"])],
+        backstop: Duration::from_secs(30),
+        base: Some(Arc::new(RustAnalyzer)),
+        configuration: None,
+        progress_create_is_work: true,
+    });
+    let patterns = IgnorePatterns::new(&["/fixtures-large/".to_string()]).unwrap();
+    std::fs::create_dir_all(scratch.root.join("fixtures-large")).unwrap();
+
+    let mut server = LspServer::spawn(rust_analyzer, &scratch.root, &patterns)
+        .unwrap()
+        .initialize()
+        .unwrap();
+    let events = server.events().unwrap();
+    let initialize = events
+        .iter()
+        .find(|event| event["method"] == "initialize")
+        .expect("the initialize request is recorded as it was sent");
+    let options = &initialize["params"]["initializationOptions"];
+    assert_eq!(
+        options["files"]["excludeDirs"],
+        json!([".git", "fixtures-large", "web/generated-out"]),
+        "{options:#}"
+    );
+    assert_eq!(
+        options.pointer("/workspace/symbol/search/kind"),
+        Some(&json!("all_symbols")),
+        "the built-in's own options are kept beside them"
+    );
+    server.shutdown();
 }

@@ -14,12 +14,15 @@
 //! and the cost is one file read per server rather than one per file in the
 //! tree.
 //!
-//! The walk is **bounded and deterministic**: entries are sorted, build and
-//! metadata directories are skipped, and it gives up after
+//! The walk is **bounded and deterministic**: entries are sorted, the
+//! directories every walk of the tree skips are skipped
+//! (`docs/discovery.md`) — a generated file would warm the index with
+//! symbols the caller did not write — and it gives up after
 //! [`ENTRY_BUDGET`] entries rather than descend a tree of unknown size
 //! during startup. Finding nothing is normal — a workspace may hold no file
 //! of that server's language — and warming is skipped without complaint.
 
+use crate::discovery::skip::Skipping;
 use crate::lsp::adapter::{Adapter, language_for};
 use std::path::{Path, PathBuf};
 
@@ -31,33 +34,22 @@ use std::path::{Path, PathBuf};
 /// query warms the server anyway.
 const ENTRY_BUDGET: usize = 4096;
 
-/// Directory names never descended into: build output and metadata, where a
-/// generated file would warm the index with symbols the caller did not
-/// write.
-const SKIP: &[&str] = &[
-    ".git",
-    ".hg",
-    ".svn",
-    "target",
-    "node_modules",
-    "build",
-    "dist",
-    ".venv",
-    "venv",
-    "__pycache__",
-    ".mypy_cache",
-    ".tox",
-    "vendor",
-    ".build",
-];
-
 /// The first file under `root` this adapter serves, in a stable order.
-pub fn first_served_file(root: &Path, adapter: &dyn Adapter) -> Option<PathBuf> {
+pub fn first_served_file(
+    root: &Path,
+    adapter: &dyn Adapter,
+    mut skipping: Skipping,
+) -> Option<PathBuf> {
     let mut budget = ENTRY_BUDGET;
-    search(root, adapter, &mut budget)
+    search(root, adapter, &mut skipping, &mut budget)
 }
 
-fn search(directory: &Path, adapter: &dyn Adapter, budget: &mut usize) -> Option<PathBuf> {
+fn search(
+    directory: &Path,
+    adapter: &dyn Adapter,
+    skipping: &mut Skipping,
+    budget: &mut usize,
+) -> Option<PathBuf> {
     let mut entries: Vec<_> = std::fs::read_dir(directory).ok()?.flatten().collect();
     // Sorted, so the same tree warms with the same file every time: a
     // readiness step that varies between runs is one that cannot be
@@ -70,14 +62,13 @@ fn search(directory: &Path, adapter: &dyn Adapter, budget: &mut usize) -> Option
             return None;
         }
         *budget -= 1;
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
         let Ok(file_type) = entry.file_type() else {
             continue;
         };
         if file_type.is_dir() {
-            if !name.starts_with('.') && !SKIP.contains(&name.as_ref()) {
-                directories.push(entry.path());
+            let path = entry.path();
+            if !skipping.skipped(&path) {
+                directories.push(path);
             }
             continue;
         }
@@ -91,12 +82,13 @@ fn search(directory: &Path, adapter: &dyn Adapter, budget: &mut usize) -> Option
     // wins over a deep one and the budget is spent near the root.
     directories
         .into_iter()
-        .find_map(|directory| search(&directory, adapter, budget))
+        .find_map(|directory| search(&directory, adapter, skipping, budget))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::discovery::skip::IgnorePatterns;
     use crate::lsp::adapter::Language;
 
     struct Python;
@@ -110,6 +102,16 @@ mod tests {
         fn languages(&self) -> Vec<Language> {
             vec![Language::new("python", &["py"])]
         }
+    }
+
+    /// The first `.py` under `root`, outside a repository and with no
+    /// `ignore` patterns: the name list's skips.
+    fn first_py(root: &Path) -> Option<PathBuf> {
+        first_served_file(
+            root,
+            &Python,
+            Skipping::new(root, &IgnorePatterns::default()),
+        )
     }
 
     fn tree(tag: &str, files: &[&str]) -> PathBuf {
@@ -129,48 +131,53 @@ mod tests {
         let root = tree("order", &["deep/nested/z.py", "b.py", "a.py"]);
         // Sorted within a directory, and files before subdirectories.
         assert_eq!(
-            first_served_file(&root, &Python),
+            first_py(&root),
             Some(root.join("a.py")),
             "the shallowest file, first by name"
         );
-        assert_eq!(
-            first_served_file(&root, &Python),
-            first_served_file(&root, &Python)
-        );
+        assert_eq!(first_py(&root), first_py(&root));
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn a_language_the_adapter_does_not_serve_warms_nothing() {
         let root = tree("other", &["notes.md", "main.rs"]);
-        assert_eq!(first_served_file(&root, &Python), None);
+        assert_eq!(first_py(&root), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn build_output_and_metadata_are_not_descended() {
         // The only `.py` files are under skipped directories, so a warm
-        // would otherwise open generated or vendored source.
+        // would otherwise open generated or vendored source. Outside a
+        // repository, the name list names them.
         let root = tree(
             "skip",
             &[
                 "target/generated.py",
                 "node_modules/pkg/index.py",
-                ".git/hooks/hook.py",
+                ".tool-state/hooks/hook.py",
                 ".venv/lib/site.py",
             ],
         );
-        assert_eq!(first_served_file(&root, &Python), None);
+        assert_eq!(first_py(&root), None);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn in_a_repository_what_git_ignores_is_not_descended() {
+        let tree = crate::test_support::ScratchTree::new("warm-git");
+        tree.dir(".git");
+        tree.file(".gitignore", "/generated-out/\n");
+        tree.file("generated-out/a.py", "x = 1\n");
+        let kept = tree.file("kept/b.py", "x = 1\n");
+        assert_eq!(first_py(tree.path()), Some(kept));
     }
 
     #[test]
     fn a_file_below_a_skipped_sibling_is_still_found() {
         let root = tree("mixed", &["target/generated.py", "src/app.py"]);
-        assert_eq!(
-            first_served_file(&root, &Python),
-            Some(root.join("src/app.py"))
-        );
+        assert_eq!(first_py(&root), Some(root.join("src/app.py")));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

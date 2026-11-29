@@ -205,7 +205,7 @@ impl Entry {
     /// Start one candidate and bring it as far as a warmed index, or say
     /// why it could not get there.
     fn attempt(&self, adapter: Arc<dyn Adapter>) -> Result<(LspServer, Registration), Unstarted> {
-        let spawning = match LspServer::spawn(adapter, &self.root) {
+        let spawning = match LspServer::spawn(adapter, &self.root, &self.ignore) {
             Ok(spawning) => spawning,
             Err(error) => return Err(Unstarted::Unavailable(format!("{error:#}"))),
         };

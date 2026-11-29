@@ -16,7 +16,9 @@ against watcher timing.
 
 A batch — whatever it carried, including an overflow — means exactly
 "re-read the tree": `Workspace::refresh` re-gathers evidence under
-[`FILE_BUDGET`](discovery.md), re-runs selection under the layout the
+[`FILE_BUDGET`](discovery.md), skipping what every walk of the tree skips
+— with git's rules read afresh, so a `.gitignore` edit is in effect from
+the batch that carried it — re-runs selection under the layout the
 first selection used, and appends slots for languages the tree newly calls
 for. A language the new selection finds present and unserved is reported
 to the operator, once per workspace ([operator.md](operator.md)). Nothing from the batch survives the reduction; the paths are carried

@@ -43,7 +43,12 @@ fn events_with_method(session: &LspServer, method: &str) -> Vec<usize> {
 #[ignore = "spawns rust-analyzer; run explicitly with -- --ignored"]
 fn cold_start_waits_for_quiescence() {
     let root = scratch_fixture("cold-start");
-    let mut session = LspServer::start(std::sync::Arc::new(RustAnalyzer), &root).unwrap();
+    let mut session = LspServer::start(
+        std::sync::Arc::new(RustAnalyzer),
+        &root,
+        &IgnorePatterns::default(),
+    )
+    .unwrap();
     session
         .wait_ready()
         .expect("the cold start settles within the backstop");
@@ -70,7 +75,12 @@ fn cold_start_waits_for_quiescence() {
 #[ignore = "spawns rust-analyzer; run explicitly with -- --ignored"]
 fn deleting_an_opened_document_closes_it_on_the_server_and_recovers() {
     let root = scratch_fixture("delete-close");
-    let mut session = LspServer::start(std::sync::Arc::new(RustAnalyzer), &root).unwrap();
+    let mut session = LspServer::start(
+        std::sync::Arc::new(RustAnalyzer),
+        &root,
+        &IgnorePatterns::default(),
+    )
+    .unwrap();
     session.wait_ready().expect("cold start reaches quiescence");
 
     let lib_path = root.join("src/lib.rs");
@@ -125,4 +135,53 @@ fn deleting_an_opened_document_closes_it_on_the_server_and_recovers() {
 
     session.shutdown();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// rust-analyzer honours the `files.excludeDirs` it is sent: a module
+/// reached by `#[path]` into a directory git ignores is not loaded, so its
+/// function is in no index, and a `!` pattern in `ignore` that keeps the
+/// directory brings it back. The second launch is the control: the same
+/// tree, the same query, the directory left in.
+#[test]
+#[ignore = "spawns rust-analyzer; run explicitly with -- --ignored"]
+fn rust_analyzer_leaves_out_what_git_ignores_and_reads_what_a_pattern_keeps() {
+    let tree = crate::test_support::ScratchTree::new("ra-excludes");
+    tree.dir(".git");
+    tree.file(".gitignore", "/target/\n/generated-out/\n");
+    tree.file(
+        "Cargo.toml",
+        "[package]\nname = \"excludes\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    tree.file(
+        "src/lib.rs",
+        "#[path = \"../generated-out/generated.rs\"]\nmod generated;\npub fn in_the_crate() {}\n",
+    );
+    tree.file(
+        "generated-out/generated.rs",
+        "pub fn only_in_generated_out() {}\n",
+    );
+
+    let found = |patterns: &IgnorePatterns| {
+        let mut session =
+            LspServer::start(std::sync::Arc::new(RustAnalyzer), tree.path(), patterns).unwrap();
+        session.wait_ready().expect("the cold start settles");
+        let named = |query: &str| -> bool {
+            session
+                .workspace_symbol(query)
+                .unwrap()
+                .iter()
+                .any(|symbol| symbol.name == query)
+        };
+        let control = named("in_the_crate");
+        let generated = named("only_in_generated_out");
+        session.shutdown();
+        assert!(control, "the crate's own function is indexed");
+        generated
+    };
+    assert!(
+        !found(&IgnorePatterns::default()),
+        "a git-ignored directory is left out of rust-analyzer's tree"
+    );
+    let kept = IgnorePatterns::new(&["!/generated-out/".to_string()]).unwrap();
+    assert!(found(&kept), "a `!` pattern keeps it");
 }

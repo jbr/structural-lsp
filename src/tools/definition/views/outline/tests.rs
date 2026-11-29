@@ -1,4 +1,7 @@
+use super::directory::walk;
 use super::locals::{size, strip, strip_below};
+use crate::discovery::skip::{IgnorePatterns, Skipping};
+use crate::test_support::ScratchTree;
 use super::page::{Line, PAGE_LINES, count, page};
 use crate::lsp::outline::{Extent, Node};
 use lsp_types::{Position, Range, SymbolKind};
@@ -173,4 +176,24 @@ fn a_page_past_the_end_or_numbered_zero_is_refused() {
     assert_eq!(page(&full, 1, true).unwrap().label(None), "");
     // An empty outline is one page, and page 1 of it is not an error.
     assert!(page(&[], 1, false).unwrap().lines.is_empty());
+}
+
+/// The directory outline walks as the evidence scan does: what git ignores
+/// is not listed, and a directory named outright is walked even when a
+/// walk from the root would skip it.
+#[test]
+fn a_directory_outline_does_not_list_what_git_ignores() {
+    let tree = ScratchTree::new("outline-walk");
+    tree.dir(".git");
+    tree.file(".gitignore", "generated-out/\n");
+    let kept = tree.file("src/lib.rs", "");
+    let generated = tree.file("src/generated-out/gen.rs", "");
+    let skipping = || Skipping::new(tree.path(), &IgnorePatterns::default());
+
+    let (files, truncated) = walk(tree.path(), skipping());
+    assert!(!truncated);
+    assert_eq!(files, [tree.join(".gitignore"), kept]);
+
+    let (files, _) = walk(&tree.join("src/generated-out"), skipping());
+    assert_eq!(files, [generated]);
 }

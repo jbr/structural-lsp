@@ -1,10 +1,13 @@
-//! A workspace's configuration: which language servers to run. Read from
+//! A workspace's configuration: which language servers to run, and which
+//! directories every walk of its tree skips besides git's. Read from
 //! `structural.toml` at the workspace root, or handed over as a typed
 //! [`Config`] by an embedder through [`Source`].
 //!
 //! ```toml
 //! idle-eviction-secs = 1800        # release a server no query has
 //!                                  # addressed for this long (default 1800)
+//! ignore = ["/fixtures/large/",    # directories every walk of the tree
+//!           "!/generated/"]        # skips, or keeps, before git's rules
 //!
 //! [servers.rust-analyzer]          # a built-in: override its command or backstop
 //! command = ["/opt/ra/rust-analyzer"]
@@ -24,6 +27,12 @@
 //! languages = ["cpp"]
 //! progress-create-is-work = false  # reserves a progress token it never uses
 //! ```
+//!
+//! `ignore` is gitignore patterns rooted at the workspace root, judged
+//! before git's own ignore rules; a `!` pattern keeps a directory git
+//! ignores (`docs/discovery.md`). An embedder adds patterns of its own by
+//! wrapping [`Config::load`] in its [`Source`] and pushing onto
+//! [`Config::ignore`].
 //!
 //! Built-in adapters are on by default; an entry with a built-in's name
 //! overrides its command, languages, or backstop and keeps everything else

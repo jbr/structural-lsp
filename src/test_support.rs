@@ -186,3 +186,48 @@ impl crate::operator::Operator for Recorder {
         self.0.lock().unwrap().push(event.clone());
     }
 }
+
+/// A scratch tree under the system's temporary directory, removed when the
+/// test ends. Its path is canonical, so it compares equal to the paths a
+/// walk of it produces. The temporary directory is outside any repository,
+/// so a tree is one only when a test gives it a `.git`.
+pub(crate) struct ScratchTree(std::path::PathBuf);
+
+impl ScratchTree {
+    pub(crate) fn new(tag: &str) -> Self {
+        let root =
+            std::env::temp_dir().join(format!("structural-tree-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        Self(std::fs::canonicalize(root).unwrap())
+    }
+
+    pub(crate) fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
+    pub(crate) fn join(&self, relative: &str) -> std::path::PathBuf {
+        self.0.join(relative)
+    }
+
+    /// Create the directory at `relative`, and its parents.
+    pub(crate) fn dir(&self, relative: &str) -> std::path::PathBuf {
+        let path = self.join(relative);
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    /// Write `text` at `relative`, creating its parents.
+    pub(crate) fn file(&self, relative: &str, text: &str) -> std::path::PathBuf {
+        let path = self.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+}
+
+impl Drop for ScratchTree {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}

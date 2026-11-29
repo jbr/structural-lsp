@@ -9,7 +9,8 @@
 
 use super::page::{self, Line, PAGE_LINES};
 use super::{file_nodes, symbol_line};
-use crate::discovery::evidence::{FILE_BUDGET, skipped};
+use crate::discovery::evidence::FILE_BUDGET;
+use crate::discovery::skip::Skipping;
 use crate::tools::listing::relative_display;
 use crate::workspace::{Workspace, serving};
 use anyhow::Result;
@@ -35,7 +36,7 @@ pub(super) fn outline(
     language: Option<&str>,
     number: usize,
 ) -> Result<String> {
-    let (files, truncated) = walk(directory);
+    let (files, truncated) = walk(directory, state.skipping());
     let mut served: Vec<(PathBuf, usize)> = Vec::new();
     let mut left = LeftOut::default();
     for file in files {
@@ -209,11 +210,13 @@ fn kinds(counted: &BTreeMap<String, usize>) -> String {
 }
 
 /// Every file under `directory`, sorted by path, not descending into
-/// skipped or symlinked directories (the evidence scan's rule), and whether
-/// the walk stopped at [`FILE_BUDGET`]. Sorting the path text puts
-/// `definition.rs` before `definition/render.rs`: a module file before the
-/// directory of its children.
-fn walk(directory: &Path) -> (Vec<PathBuf>, bool) {
+/// skipped or symlinked directories (the evidence scan's rule,
+/// `docs/discovery.md`), and whether the walk stopped at [`FILE_BUDGET`].
+/// Sorting the path text puts `definition.rs` before
+/// `definition/render.rs`: a module file before the directory of its
+/// children. Only what is under `directory` is judged, so a directory
+/// named outright is listed even when a walk from the root would skip it.
+pub(super) fn walk(directory: &Path, mut skipping: Skipping) -> (Vec<PathBuf>, bool) {
     let mut files = Vec::new();
     let mut truncated = false;
     let mut pending = vec![directory.to_path_buf()];
@@ -226,8 +229,9 @@ fn walk(directory: &Path) -> (Vec<PathBuf>, bool) {
                 continue;
             };
             if kind.is_dir() {
-                if !kind.is_symlink() && !skipped(&entry.file_name().to_string_lossy()) {
-                    pending.push(entry.path());
+                let path = entry.path();
+                if !kind.is_symlink() && !skipping.skipped(&path) {
+                    pending.push(path);
                 }
             } else if kind.is_file() {
                 if files.len() >= FILE_BUDGET {

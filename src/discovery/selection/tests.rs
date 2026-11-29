@@ -14,6 +14,7 @@ use super::*;
 use crate::discovery::catalogue::{Measurement, Provenance, Score, Serves};
 use crate::discovery::evidence::Sources;
 use crate::discovery::roots::Ancestry;
+use crate::discovery::skip::IgnorePatterns;
 use std::path::PathBuf;
 
 /// A scratch tree: directories to create, then files to write (empty).
@@ -83,7 +84,7 @@ fn irrelevant_servers_are_not_planned() {
     // project. Here it is absent from the value, which is what makes the
     // launch-log assertion in milestone B possible at all.
     let root = tree("python-only", &["src"], &["pyproject.toml", "src/app.py"]);
-    let evidence = Evidence::gather(&root);
+    let evidence = Evidence::gather(&root, &IgnorePatterns::default());
     let catalogue = Catalogue::new(vec![
         entry("pyright", "python", Some(6)),
         entry("rust-analyzer", "rust", Some(7)),
@@ -104,7 +105,7 @@ fn irrelevant_servers_are_not_planned() {
 #[test]
 fn the_highest_scoring_candidate_wins_and_the_rest_are_alternatives() {
     let root = tree("scored", &["src"], &["pyproject.toml", "src/app.py"]);
-    let evidence = Evidence::gather(&root);
+    let evidence = Evidence::gather(&root, &IgnorePatterns::default());
     let catalogue = Catalogue::new(vec![
         entry("capable", "python", Some(6)),
         entry("mediocre", "python", Some(3)),
@@ -139,7 +140,7 @@ fn one_candidate_did_not_beat_anything() {
     // "chosen because there was no one else" are different claims, and
     // only the second is defensible here.
     let root = tree("lone", &["src"], &["pyproject.toml", "src/app.py"]);
-    let evidence = Evidence::gather(&root);
+    let evidence = Evidence::gather(&root, &IgnorePatterns::default());
     let catalogue = Catalogue::new(vec![entry("pyright", "python", Some(6))]);
 
     let selection = select(&evidence, &catalogue, &Overrides::new());
@@ -159,7 +160,7 @@ fn one_candidate_did_not_beat_anything() {
 #[test]
 fn an_unmeasured_winner_says_so() {
     let root = tree("unmeasured", &["src"], &["pyproject.toml", "src/app.py"]);
-    let evidence = Evidence::gather(&root);
+    let evidence = Evidence::gather(&root, &IgnorePatterns::default());
     let catalogue = Catalogue::new(vec![entry("pyright", "python", None)]);
 
     let selection = select(&evidence, &catalogue, &Overrides::new());
@@ -186,7 +187,7 @@ fn plans_are_ordered_by_a_stated_rule_not_by_the_catalogue() {
             "pysrc/app.py",
         ],
     );
-    let evidence = Evidence::gather(&root);
+    let evidence = Evidence::gather(&root, &IgnorePatterns::default());
 
     let forward = Catalogue::new(vec![
         entry("rust-analyzer", "rust", Some(7)),
@@ -214,7 +215,7 @@ fn an_override_can_disable_a_server_which_configuration_cannot_do_today() {
     // `Config::adapters` always emits both built-ins; there is no way to
     // say "not in this project". This is that capability.
     let root = tree("disabled", &["src"], &["Cargo.toml", "src/main.rs"]);
-    let evidence = Evidence::gather(&root);
+    let evidence = Evidence::gather(&root, &IgnorePatterns::default());
     let catalogue = Catalogue::new(vec![entry("rust-analyzer", "rust", Some(7))]);
 
     let selection = select(
@@ -236,7 +237,7 @@ fn an_override_beats_the_catalogue_even_when_the_catalogue_scored_better() {
     // evidence. An added entry is unmeasured and still wins, because the
     // operator naming a server is not a guess.
     let root = tree("override-wins", &["src"], &["pyproject.toml", "src/app.py"]);
-    let evidence = Evidence::gather(&root);
+    let evidence = Evidence::gather(&root, &IgnorePatterns::default());
     let catalogue = Catalogue::new(vec![entry("pyright", "python", Some(7))]);
 
     let mut mine = entry("pyright", "python", None);
@@ -251,7 +252,7 @@ fn an_override_beats_the_catalogue_even_when_the_catalogue_scored_better() {
 #[test]
 fn an_override_can_add_a_server_the_catalogue_does_not_know() {
     let root = tree("added", &["src"], &["Cargo.toml", "src/main.rs"]);
-    let evidence = Evidence::gather(&root);
+    let evidence = Evidence::gather(&root, &IgnorePatterns::default());
     let catalogue = Catalogue::new(vec![]);
 
     let selection = select(
@@ -273,7 +274,7 @@ fn every_plan_says_why_and_the_reasons_match_the_evidence() {
         &["src"],
         &["Cargo.toml", "src/main.rs", "src/lib.rs"],
     );
-    let evidence = Evidence::gather(&root);
+    let evidence = Evidence::gather(&root, &IgnorePatterns::default());
     let catalogue = Catalogue::new(vec![entry("rust-analyzer", "rust", Some(7))]);
 
     let selection = select(&evidence, &catalogue, &Overrides::new());
@@ -306,7 +307,7 @@ fn an_inferred_extension_is_not_allowed_to_pass_as_a_fact() {
     // matched by name against another editor's table. A plan chosen on
     // one says so.
     let root = tree("inferred", &["src"], &["src/app.py"]);
-    let evidence = Evidence::gather(&root);
+    let evidence = Evidence::gather(&root, &IgnorePatterns::default());
     let mut guessed = entry("guessy", "python", Some(4));
     guessed.provenance.extensions = Confidence::Inferred;
     let catalogue = Catalogue::new(vec![guessed]);
@@ -325,7 +326,7 @@ fn sources_alone_are_evidence_when_there_is_no_marker() {
     // A directory of Python with no `pyproject.toml`. The root falls back
     // to the working directory and the language is still seen.
     let root = tree("no-manifest", &[], &["a.py", "b.py"]);
-    let evidence = Evidence::gather(&root);
+    let evidence = Evidence::gather(&root, &IgnorePatterns::default());
     let catalogue = Catalogue::new(vec![entry("pyright", "python", Some(6))]);
 
     let selection = select(&evidence, &catalogue, &Overrides::new());
@@ -347,7 +348,7 @@ fn a_marker_for_a_language_no_entry_serves_plans_nothing() {
     // decline — and it is not an error here either. It is recorded as
     // unserved, with the evidence, for the operator (`docs/operator.md`).
     let root = tree("unserved", &[], &["go.mod", "main.go"]);
-    let evidence = Evidence::gather(&root);
+    let evidence = Evidence::gather(&root, &IgnorePatterns::default());
     let catalogue = Catalogue::new(vec![entry("pyright", "python", Some(6))]);
 
     let selection = select(&evidence, &catalogue, &Overrides::new());
@@ -381,7 +382,7 @@ fn a_marker_for_a_language_no_entry_serves_plans_nothing() {
 #[test]
 fn a_language_whose_every_server_is_disabled_is_unserved() {
     let root = tree("unserved-disabled", &[], &["pyproject.toml", "main.py"]);
-    let evidence = Evidence::gather(&root);
+    let evidence = Evidence::gather(&root, &IgnorePatterns::default());
     let catalogue = Catalogue::new(vec![entry("pyright", "python", Some(6))]);
 
     let selection = select(&evidence, &catalogue, &Overrides::new().disable("pyright"));
@@ -418,12 +419,12 @@ fn the_plan_root_is_the_project_not_the_working_directory() {
     let catalogue = Catalogue::new(vec![entry("rust-analyzer", "rust", Some(7))]);
 
     let alpha = select(
-        &Evidence::gather(&root.join("crates/alpha")),
+        &Evidence::gather(&root.join("crates/alpha"), &IgnorePatterns::default()),
         &catalogue,
         &Overrides::new(),
     );
     let beta = select(
-        &Evidence::gather(&root.join("crates/beta")),
+        &Evidence::gather(&root.join("crates/beta"), &IgnorePatterns::default()),
         &catalogue,
         &Overrides::new(),
     );
@@ -439,7 +440,7 @@ fn selection_is_a_function_of_its_inputs_alone() {
     // that — but it catches a hidden dependency on time, environment, or
     // a process-global.
     let root = tree("pure", &["src"], &["Cargo.toml", "src/main.rs"]);
-    let evidence = Evidence::gather(&root);
+    let evidence = Evidence::gather(&root, &IgnorePatterns::default());
     let catalogue = Catalogue::new(vec![entry("rust-analyzer", "rust", Some(7))]);
 
     assert_eq!(

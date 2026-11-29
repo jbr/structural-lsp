@@ -1,5 +1,6 @@
 use super::*;
 use crate::lsp::adapter::rust_analyzer::RustAnalyzer;
+use crate::test_support::ScratchTree;
 use std::fs::File;
 
 /// A scratch tree, removed when the test ends.
@@ -31,7 +32,7 @@ impl Tree {
     }
 
     fn census(&self) -> Census {
-        Census::take(&self.0, &RustAnalyzer)
+        Census::take(&self.0, &RustAnalyzer, &IgnorePatterns::default())
     }
 }
 
@@ -92,4 +93,34 @@ fn a_stamp_too_close_to_its_census_is_not_trusted() {
     std::fs::write(&path, "pub fn a() {}\n").unwrap();
     let before = tree.census();
     assert_eq!(before.changes_until(&tree.census()).changed, vec![path]);
+}
+
+#[test]
+fn the_census_records_the_topmost_directories_it_skipped() {
+    // Every kind: hidden, git-ignored, and matched by a pattern. What is
+    // under a skipped directory is neither stamped nor listed again.
+    let tree = ScratchTree::new("census-skipped");
+    tree.dir(".git");
+    tree.file(".gitignore", "generated-out/\n");
+    tree.file("src/lib.rs", "pub fn a() {}\n");
+    tree.file("src/generated-out/nested/gen.rs", "pub fn gen() {}\n");
+    tree.file("web/generated-out/bundle.rs", "pub fn bundle() {}\n");
+    tree.file("fixtures-large/case.rs", "pub fn case() {}\n");
+    tree.file(".tool-state/cache.rs", "pub fn cache() {}\n");
+
+    let patterns = IgnorePatterns::new(&["/fixtures-large/".to_string()]).unwrap();
+    let census = Census::take(tree.path(), &RustAnalyzer, &patterns);
+    let stamped: Vec<&PathBuf> = census.stamps.keys().collect();
+    assert_eq!(stamped, [&tree.join("src/lib.rs")]);
+    assert_eq!(
+        census.skipped_under(tree.path()),
+        [
+            ".git",
+            ".tool-state",
+            "fixtures-large",
+            "src/generated-out",
+            "web/generated-out",
+        ]
+        .map(PathBuf::from)
+    );
 }

@@ -118,8 +118,12 @@ under a header that counts what is listed. Three shapes:
   running server serves, in path order — `definition.rs` before
   `definition/render.rs`, a module file before its children's directory —
   each as a line of its path followed by its top-level items only. The walk
-  is the evidence scan's: skipped and hidden directories are not descended,
+  is the evidence scan's: the directories every walk skips — hidden,
+  matched by `ignore`, ignored by git, or, outside a repository, named in
+  the fallback list ([discovery.md](discovery.md)) — are not descended,
   symlinked ones are not followed, and it stops at the scan's file budget.
+  Only what is under the named directory is judged, so naming a skipped
+  directory outright lists it.
   A file is routed by its extension alone — a file with no extension is no
   language's, rather than every server's as a file scope treats it. Page 1
   ends with what was left out: the files no server here serves, counted by

@@ -53,6 +53,13 @@ impl Adapter for Configured {
         }
     }
 
+    fn skip_options(&self, directories: &[std::path::PathBuf]) -> Value {
+        match &self.base {
+            Some(base) => base.skip_options(directories),
+            None => Value::Null,
+        }
+    }
+
     fn workspace_configuration(&self) -> Value {
         match (&self.configuration, &self.base) {
             // An entry's own `settings` wins over the built-in's, so a
@@ -202,6 +209,12 @@ mod tests {
     }
 
     #[test]
+    fn a_generic_server_is_told_nothing_about_skipped_directories() {
+        let skipped = [std::path::PathBuf::from("generated")];
+        assert_eq!(configured(None).skip_options(&skipped), Value::Null);
+    }
+
+    #[test]
     fn an_override_of_a_builtin_keeps_its_rename_note_and_a_generic_server_has_none() {
         assert!(
             configured(Some(Arc::new(RustAnalyzer)))
@@ -263,6 +276,8 @@ mod tests {
             over.initialization_options(),
             builtin.initialization_options()
         );
+        let skipped = [std::path::PathBuf::from("web/node_modules")];
+        assert_eq!(over.skip_options(&skipped), builtin.skip_options(&skipped));
         assert_eq!(
             over.experimental_capabilities(),
             builtin.experimental_capabilities()

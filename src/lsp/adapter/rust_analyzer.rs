@@ -74,6 +74,34 @@ impl Adapter for RustAnalyzer {
         })
     }
 
+    /// `files.excludeDirs`, relative to the workspace root, which
+    /// rust-analyzer joins onto the root it was told. It reads no
+    /// `.gitignore`, and by itself leaves out only each package's `.git`
+    /// and `target`. Its loader walks every root following symlinks and
+    /// asks its watcher to watch each symlinked directory it meets, and on
+    /// macOS `notify` stops and restarts its one FSEvents stream over every
+    /// path watched so far on each such call. In a tree holding a pnpm
+    /// `node_modules` — thousands of symlinked package directories —
+    /// rust-analyzer ran at 92% CPU for over 27 minutes, printing `unable to
+    /// start FSEvent stream`; those directories sit inside the ones
+    /// structural skips (docs/servers.md). A name that is not UTF-8 cannot
+    /// be spelled in the option and is left to the server.
+    ///
+    /// A `.cargo` directory is kept in the server's file set although it is
+    /// hidden: rust-analyzer reloads the workspace when `.cargo/config.toml`
+    /// changes, and it sees only changes to files it has loaded.
+    fn skip_options(&self, directories: &[std::path::PathBuf]) -> Value {
+        let directories: Vec<&str> = directories
+            .iter()
+            .filter(|directory| !directory.ends_with(".cargo"))
+            .filter_map(|directory| directory.to_str())
+            .collect();
+        if directories.is_empty() {
+            return Value::Null;
+        }
+        json!({ "files": { "excludeDirs": directories } })
+    }
+
     /// The limit set at `initialize`: an answer of that many is truncated.
     fn symbol_result_cap(&self) -> Option<usize> {
         Some(SYMBOL_SEARCH_LIMIT)
@@ -331,6 +359,26 @@ mod tests {
 
     /// Only the methods measured to answer `[]` when settled read `null` as
     /// an unloaded index; `references` answers `null` settled too.
+    #[test]
+    fn the_skipped_directories_are_sent_as_exclude_dirs_relative_to_the_root() {
+        let skipped = [
+            std::path::PathBuf::from(".cargo"),
+            std::path::PathBuf::from(".efference"),
+            std::path::PathBuf::from("crates/inner/.cargo"),
+            std::path::PathBuf::from("web/node_modules"),
+        ];
+        // `.cargo` stays in the server's file set, at any depth.
+        assert_eq!(
+            RustAnalyzer.skip_options(&skipped),
+            json!({ "files": { "excludeDirs": [".efference", "web/node_modules"] } })
+        );
+        assert_eq!(RustAnalyzer.skip_options(&[]), Value::Null);
+        assert_eq!(
+            RustAnalyzer.skip_options(&[std::path::PathBuf::from(".cargo")]),
+            Value::Null
+        );
+    }
+
     #[test]
     fn null_means_unloaded_only_where_measured() {
         let adapter = RustAnalyzer;

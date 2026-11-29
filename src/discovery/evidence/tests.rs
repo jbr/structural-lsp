@@ -2,7 +2,13 @@
 //! was given deliberately, so changing the rule fails a named test.
 
 use super::*;
+use crate::test_support::ScratchTree;
 use std::path::PathBuf;
+
+/// The scan of `root` with no `ignore` patterns.
+fn scan(root: &Path) -> Sources {
+    Sources::scan(root, Skipping::new(root, &IgnorePatterns::default()))
+}
 
 /// A scratch tree: directories to create, then files to write (empty).
 fn tree(name: &str, directories: &[&str], files: &[&str]) -> PathBuf {
@@ -37,7 +43,7 @@ fn extensions_are_counted_across_the_tree() {
         ],
     );
 
-    let sources = Sources::scan(&root);
+    let sources = scan(&root);
     assert_eq!(sources.count("rs"), 3);
     assert_eq!(sources.count("md"), 1);
     assert_eq!(sources.count("toml"), 1);
@@ -49,21 +55,27 @@ fn extensions_are_counted_across_the_tree() {
 fn build_output_and_dependencies_do_not_describe_the_project() {
     // The case the skip list exists for: one JavaScript dependency tree
     // holding more files than the project has of its own language would
-    // otherwise make every tree look like a JavaScript project.
+    // otherwise make every tree look like a JavaScript project. Outside a
+    // repository, the list is what names them.
     let root = tree(
         "skipped",
-        &["src", "node_modules/left-pad", "target/debug", ".git"],
+        &[
+            "src",
+            "node_modules/left-pad",
+            "target/debug",
+            ".tool-state",
+        ],
         &[
             "src/main.rs",
             "node_modules/left-pad/index.js",
             "node_modules/left-pad/a.js",
             "node_modules/left-pad/b.js",
             "target/debug/build.rs",
-            ".git/config",
+            ".tool-state/cache.rs",
         ],
     );
 
-    let sources = Sources::scan(&root);
+    let sources = scan(&root);
     assert_eq!(
         sources.count("rs"),
         1,
@@ -78,12 +90,49 @@ fn build_output_and_dependencies_do_not_describe_the_project() {
 }
 
 #[test]
+fn in_a_repository_what_git_ignores_does_not_describe_the_project() {
+    let tree = ScratchTree::new("evidence-git");
+    tree.dir(".git");
+    tree.file(
+        ".gitignore",
+        "/generated-out/
+",
+    );
+    tree.file("src/main.rs", "");
+    tree.file("generated-out/bundle.js", "");
+    tree.file("checked-in/vendored.js", "");
+
+    let sources = scan(tree.path());
+    assert_eq!(sources.count("rs"), 1);
+    assert_eq!(
+        sources.count("js"),
+        1,
+        "only the directory git ignores is skipped"
+    );
+}
+
+#[test]
+fn the_workspaces_patterns_apply_to_the_scan() {
+    let tree = ScratchTree::new("evidence-patterns");
+    tree.dir(".git");
+    tree.file("Cargo.toml", "");
+    tree.file("src/main.rs", "");
+    tree.file("fixtures-large/app.py", "");
+
+    let patterns = IgnorePatterns::new(&["/fixtures-large/".to_string()]).unwrap();
+    let evidence = Evidence::gather(tree.path(), &patterns);
+    assert_eq!(evidence.sources.count("py"), 0);
+    let evidence = Evidence::gather(tree.path(), &IgnorePatterns::default());
+    assert_eq!(evidence.sources.count("py"), 1);
+}
+
+#[test]
 fn a_dotfile_is_a_name_not_an_extension() {
     // `.gitignore` is a file called `.gitignore`, not a file with
     // extension `gitignore`; counting it as one invents a language.
     let root = tree("dotfiles", &[], &[".gitignore", "Makefile", "a.rs"]);
 
-    let sources = Sources::scan(&root);
+    let sources = scan(&root);
     assert_eq!(sources.count("gitignore"), 0);
     assert_eq!(sources.by_extension.keys().collect::<Vec<_>>(), vec!["rs"]);
     assert_eq!(
@@ -96,7 +145,7 @@ fn a_dotfile_is_a_name_not_an_extension() {
 fn extensions_are_lowercased_so_one_language_is_one_key() {
     let root = tree("case", &[], &["A.RS", "b.Rs", "c.rs"]);
 
-    let sources = Sources::scan(&root);
+    let sources = scan(&root);
     assert_eq!(sources.count("rs"), 3);
 }
 
@@ -108,7 +157,7 @@ fn the_scan_says_when_it_stopped_early() {
     let borrowed: Vec<&str> = files.iter().map(String::as_str).collect();
     let root = tree("budget", &[], &borrowed);
 
-    let sources = Sources::scan(&root);
+    let sources = scan(&root);
     assert!(sources.truncated);
     assert_eq!(sources.files_seen, FILE_BUDGET);
 }
@@ -131,7 +180,7 @@ fn the_scan_starts_at_the_root_not_the_working_directory() {
         ],
     );
 
-    let evidence = Evidence::gather(&root.join("crates/alpha/src"));
+    let evidence = Evidence::gather(&root.join("crates/alpha/src"), &IgnorePatterns::default());
     assert_eq!(evidence.ancestry.root().path, root);
     assert_eq!(
         evidence.sources.count("rs"),
@@ -148,7 +197,7 @@ fn a_tree_with_no_marker_is_scanned_from_the_working_directory() {
         &["scripts/deploy.sh", "notes.txt"],
     );
 
-    let evidence = Evidence::gather(&root.join("scripts"));
+    let evidence = Evidence::gather(&root.join("scripts"), &IgnorePatterns::default());
     assert_eq!(evidence.ancestry.root().path, root.join("scripts"));
     assert_eq!(evidence.sources.count("sh"), 1);
     assert_eq!(

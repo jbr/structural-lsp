@@ -23,7 +23,7 @@ impl LspServer {
     /// server's own reading of the disk: no query named it, and the query
     /// that does names the failure.
     pub fn reconcile(&mut self) -> Result<()> {
-        let now = Census::take(&self.root, self.adapter.as_ref());
+        let now = Census::take(&self.root, self.adapter.as_ref(), &self.ignore);
         let changes = self.census.changes_until(&now);
         for path in &changes.changed {
             let _ = self.sync(path);

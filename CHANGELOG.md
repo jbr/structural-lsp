@@ -7,6 +7,15 @@ newest release first, and what has landed since the last release under
 
 ## [Unreleased]
 
+### Added
+- **`ignore` in `structural.toml`** (docs/discovery.md): gitignore patterns, rooted at the project root, that every walk of the tree skips before git's own rules apply; a `!` pattern keeps a directory git ignores. An embedder adds its own by wrapping `Config::load` and pushing onto `Config::ignore`.
+
+### Changed
+- **Walks of the tree skip what git ignores** (docs/discovery.md): inside a git repository the evidence scan, the census, the query boundary, the directory outline and the index warm-up skip what `.gitignore`, `info/exclude` and the global excludes file ignore, and the fixed list of names (`node_modules`, `target`, …) applies only outside one. Breaking for embedders that call `Evidence::gather`, `Sources::scan`, `LspServer::spawn` or `LspServer::start`, which take the patterns.
+
+### Fixed
+- **rust-analyzer is told to leave out the directories structural skips** (docs/servers.md), as `files.excludeDirs`: in a checkout with thousands of symlinked directories in a gitignored pnpm `node_modules`, it no longer runs at full CPU for tens of minutes re-creating its macOS file-watch stream.
+
 ## [0.3.0] - 2026-11-28
 
 ### Changed

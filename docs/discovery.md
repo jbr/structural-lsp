@@ -12,6 +12,9 @@ tests assert.
 | catalogue | `src/discovery/catalogue.rs` | what a server is, what it serves, how it ranks |
 | selection | `src/discovery/selection.rs` | plans, each naming a server and its reasons |
 
+Beside them, `src/discovery/skip.rs` holds the rule every walk of a
+workspace's tree skips directories by ([below](#what-a-walk-skips)).
+
 Acquisition is connected. `Workspace::new` lays out one `ServerSlot` per
 plan rather than one per configured adapter (`ownership.md`), so a server
 no evidence calls for is never warmed and never appears in a message;
@@ -108,16 +111,96 @@ happened to start in.
 implies. The scan starts at the **root**, not the working directory: a
 sibling member's sources belong to the same project.
 
-`Sources` counts extensions, skipping hidden directories and
-`SKIPPED_DIRECTORIES` — build output and dependency trees describe a
-toolchain's bookkeeping rather than what a project is written in, and
-`node_modules` alone would make almost any tree look like JavaScript. The
-scan stops at `FILE_BUDGET` files and records that it did, because an
-extension absent from a partial scan is not evidence of absence.
+`Sources` counts extensions, not descending into the directories every
+walk of the tree skips (below) — build output and dependency trees
+describe a toolchain's bookkeeping rather than what a project is written
+in, and `node_modules` alone would make almost any tree look like
+JavaScript. The scan stops at `FILE_BUDGET` files and records that it
+did, because an extension absent from a partial scan is not evidence of
+absence.
 
 A marker says a project boundary is here. It does not say that any
 particular server applies, or that its command exists. Evidence yields
 candidates and reasons; the catalogue decides what to do with them.
+
+## What a walk skips
+
+Six walks read a workspace's tree: the evidence scan, each server's
+census ([correctness.md](correctness.md)), the query boundary's filter on
+watcher events and its restatement after an overflow, the directory
+outline ([tools.md](tools.md)), and the search for a file to warm a
+server's index with ([servers.md](servers.md)). All six skip by one rule,
+`Skipping` in `src/discovery/skip.rs`, so "skipped" names the same
+directories in each. A directory under the workspace root is skipped
+when, in this order:
+
+1. its name starts with `.` — version-control internals and tool state,
+   unconditionally;
+2. else the workspace's **`ignore` patterns** match it: gitignore lines
+   rooted at the workspace root, from the `ignore` key of
+   `structural.toml` or an embedder's `Config` ([servers.md](servers.md)).
+   It is skipped on a plain match, and kept on a `!` match whatever git
+   ignores;
+3. else, inside a **git repository**, git ignores it: the `.gitignore`
+   files from the repository's top — which may be above the workspace
+   root — down to the directory's parent, the deeper taking precedence,
+   then the repository's `info/exclude`, then the global
+   `core.excludesFile`;
+4. else, **outside a git repository** only, its name is in
+   `SKIPPED_DIRECTORIES`.
+
+**Git's rules, because the project has already stated them.** A
+`.gitignore` is where a pnpm `node_modules`, a state directory holding
+nested worktrees, or a `tmp/` is listed, under names no fixed list
+anticipates; and a walk by a fixed list skips directories a project does
+mean, such as a checked-in `vendor/` or `build/`. The repository is the
+nearest `.git` entry, directory or file, at or above the root, found as
+the upward walk finds its VCS root (`Vcs::nearest`). In a linked worktree `.git` is a file
+naming the worktree's own git directory, and `info/exclude` is read from
+the common directory that one names in `commondir`. Only directories are
+judged: a git-ignored file in a directory that is not skipped is still
+walked.
+
+**The patterns come first** because they are the project's statement to
+this tool, and they override git in both directions: a directory git
+tracks but that only bloats an index can be skipped, and generated sources
+in a directory git ignores — files included by `#[path]` or `include!` —
+can be kept with a `!` pattern. What a `!` pattern keeps is the directory
+it matches, not a child under a skipped parent: as in git, a walk that
+skipped the parent never reaches the child, so keeping `target/generated/`
+under an ignored `target/` takes
+`["!/target/", "/target/*/", "!/target/generated/"]`.
+
+**The name list is the fallback.** Outside a repository there is no such
+statement to read, and the list is a fixed guess in its place.
+**Hidden is unconditional:** hidden directories are tool state — `.git`,
+`.venv`, an embedder's state directory, nested worktrees under `.claude/`
+— and no answer a caller wants comes from inside one.
+
+A `Skipping` is one walk's state. It reads `info/exclude` and the global
+file when it is made, and each `.gitignore` the first time a judgment
+under it needs it, and is dropped with the walk — so a `.gitignore` edited
+mid-session is in effect from the next walk, with nothing to invalidate.
+The `ignore` patterns are compiled once, when the workspace's
+configuration loads (`IgnorePatterns`, from `Config::ignore_patterns`);
+one that does not parse is the workspace's configuration error, as a
+`structural.toml` that does not parse is, rather than a walk that
+silently skips less. A walk judges a directory only after descending into
+its parent, so each directory it skips is the topmost of what it leaves
+out. The query boundary's filter is handed arbitrary paths, and judges
+each directory between the root and the path from the root down, with one
+`Skipping` for the whole drain. The directory outline judges only what is
+under the directory it was named, so a directory named outright is listed
+even when a walk from the root would skip it.
+
+The `ignore` crate's walker drops ignored entries silently and has no call
+that judges a single path; its per-file `Gitignore` matchers are used
+instead, composed in the order above.
+
+The census taken before a server is spawned holds the directories its walk
+skipped, and they are sent in `initialize` for an adapter whose server
+walks the tree itself: rust-analyzer reads no `.gitignore`
+([servers.md](servers.md)).
 
 ## The catalogue ranks by what a server answered
 

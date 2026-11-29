@@ -23,6 +23,7 @@ use crate::config::{self, Layout};
 use crate::discovery::catalogue::Catalogue;
 use crate::discovery::evidence::Evidence;
 use crate::discovery::selection::{Selection, select};
+use crate::discovery::skip::{IgnorePatterns, Skipping};
 use crate::host::observation::Pending;
 use crate::lsp::adapter::Adapter;
 use crate::lsp::server::LspServer;
@@ -68,6 +69,11 @@ pub struct Workspace {
     /// `structural.toml` change still asks for a restart — but kept, so a
     /// refresh re-selects under the same policy the first selection used.
     layout: Option<Layout>,
+    /// The configuration's `ignore` patterns, compiled once: the step of
+    /// the skip rule every walk of this tree judges before git's
+    /// (`docs/discovery.md`). Loaded with the layout, and like it kept
+    /// until a restart.
+    ignore: IgnorePatterns,
     /// The stopped flag every slot takes, and a refresh re-takes for new
     /// slots: set by shutdown before anything is stopped, re-checked under
     /// the workspace lock before publish (`src/host/lifetime.rs`).
@@ -113,6 +119,7 @@ impl Workspace {
             config_error: None,
             selection: None,
             layout: None,
+            ignore: IgnorePatterns::default(),
             stopped,
             clock,
             idle_eviction: config::DEFAULT_IDLE_EVICTION,
@@ -130,6 +137,16 @@ impl Workspace {
             }
         };
         workspace.idle_eviction = config.idle_eviction();
+        // Before the layout consumes the configuration, and before the
+        // first walk: a pattern that does not parse is a configuration
+        // error, not a scan that silently skips less.
+        workspace.ignore = match config.ignore_patterns() {
+            Ok(patterns) => patterns,
+            Err(error) => {
+                workspace.config_error = Some(format!("{error:#}"));
+                return workspace;
+            }
+        };
         let layout = match config.layout() {
             Ok(layout) => layout,
             Err(error) => {
@@ -141,7 +158,7 @@ impl Workspace {
         // `refresh`, driven by the workspace's observation thread: a tree
         // that grows a language is re-selected rather than stale
         // (`docs/observation.md`).
-        let evidence = Evidence::gather(&workspace.root);
+        let evidence = Evidence::gather(&workspace.root, &workspace.ignore);
         let selection = select(&evidence, &Catalogue::built_in(), &layout.overrides);
         for ladder in ladders(&selection, &layout) {
             workspace.slots.push(Arc::new(ServerSlot::new(
@@ -192,7 +209,7 @@ impl Workspace {
                     .collect()
             })
             .unwrap_or_default();
-        let evidence = Evidence::gather(&self.root);
+        let evidence = Evidence::gather(&self.root, &self.ignore);
         let selection = select(&evidence, &Catalogue::built_in(), &layout.overrides);
         let mut new_languages = Vec::new();
         for plan in &selection.plans {
@@ -225,6 +242,18 @@ impl Workspace {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The configuration's compiled `ignore` patterns, which a server
+    /// launched for this workspace walks the tree with.
+    pub(crate) fn ignore_patterns(&self) -> &IgnorePatterns {
+        &self.ignore
+    }
+
+    /// A fresh walk's judgment of what it skips under this root
+    /// (`docs/discovery.md`).
+    pub(crate) fn skipping(&self) -> Skipping {
+        Skipping::new(&self.root, &self.ignore)
     }
 
     /// Whether the host's shutdown has been requested: the claim a launch

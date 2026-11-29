@@ -3,7 +3,7 @@
 //! index is read (`docs/correctness.md`).
 
 use super::Workspace;
-use crate::discovery::evidence::skipped;
+use crate::discovery::skip::Skipping;
 use crate::host::observation::Event;
 use crate::lsp::server::FileChangeKind;
 use anyhow::Result;
@@ -68,12 +68,12 @@ impl Workspace {
             return Ok(());
         }
         let overflowed = events.iter().any(|event| matches!(event, Event::Overflow));
-        let changes = reduce_watched(&self.root, &events);
+        let changes = reduce_watched(self.skipping(), &events);
         // The reconciliation is computed once and filtered per
         // server, each of which holds a different set of owned
         // documents.
         let restated = if overflowed {
-            Some(restate_tree(&self.root))
+            Some(restate_tree(&self.root, self.skipping()))
         } else {
             None
         };
@@ -101,11 +101,13 @@ impl Workspace {
 /// the disk — a path whose last event says it was created or
 /// changed but no longer exists was deleted after the event
 /// landed. What a server needs is the file's state now, not the
-/// history of how it got there. A path under a directory the evidence
-/// scan skips is dropped: build output and dependency trees are not
-/// sources, and a server's own build writes there — told back to it,
-/// those writes ask it to re-read what it just produced.
-fn reduce_watched(root: &Path, events: &[Event]) -> Vec<(PathBuf, FileChangeKind)> {
+/// history of how it got there. A path under a directory a walk of the
+/// tree skips is dropped (`docs/discovery.md`): build output and
+/// dependency trees are not sources, and a server's own build writes
+/// there — told back to it, those writes ask it to re-read what it just
+/// produced. One `skipping` judges the whole drain, so each `.gitignore`
+/// is read once for it.
+fn reduce_watched(mut skipping: Skipping, events: &[Event]) -> Vec<(PathBuf, FileChangeKind)> {
     let mut order: Vec<PathBuf> = Vec::new();
     let mut last: HashMap<PathBuf, FileChangeKind> = HashMap::new();
     for event in events {
@@ -117,7 +119,7 @@ fn reduce_watched(root: &Path, events: &[Event]) -> Vec<(PathBuf, FileChangeKind
             // reconciles it.
             Event::Overflow => continue,
         };
-        if under_skipped(root, &path) {
+        if skipping.under_skipped(&path) {
             continue;
         }
         if last.insert(path.clone(), kind).is_none() {
@@ -142,10 +144,10 @@ fn reduce_watched(root: &Path, events: &[Event]) -> Vec<(PathBuf, FileChangeKind
 /// changes are unknown, so the tree is re-stated in full and each
 /// server re-reads what it holds (`docs/observation.md`). The walk
 /// mirrors the evidence scan's — the same skipped directories, the
-/// same budget, unreadable entries skipped rather than failed
-/// (`src/discovery/evidence.rs`) — so build output and dependency
-/// trees are not re-stated.
-fn restate_tree(root: &Path) -> Vec<(PathBuf, FileChangeKind)> {
+/// same budget, unreadable entries passed over rather than failed
+/// (`docs/discovery.md`) — so build output and dependency trees are
+/// not re-stated.
+fn restate_tree(root: &Path, mut skipping: Skipping) -> Vec<(PathBuf, FileChangeKind)> {
     let mut files = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -165,33 +167,14 @@ fn restate_tree(root: &Path) -> Vec<(PathBuf, FileChangeKind)> {
             // directory is neither branch, and is not followed, as in
             // the evidence scan.
             if file_type.is_dir() {
-                let name = entry.file_name();
-                let Some(name) = name.to_str() else {
-                    continue;
-                };
-                if skipped(name) {
-                    continue;
+                let path = entry.path();
+                if !skipping.skipped(&path) {
+                    stack.push(path);
                 }
-                stack.push(entry.path());
             } else if file_type.is_file() {
                 files.push((entry.path(), FileChangeKind::Changed));
             }
         }
     }
     files
-}
-
-/// Whether `path` lies under a directory the evidence scan skips,
-/// judged on the directories between `root` and the file. A path
-/// outside the root is not judged here.
-fn under_skipped(root: &Path, path: &Path) -> bool {
-    let Ok(relative) = path.strip_prefix(root) else {
-        return false;
-    };
-    let Some(parent) = relative.parent() else {
-        return false;
-    };
-    parent
-        .components()
-        .any(|component| component.as_os_str().to_str().is_some_and(skipped))
 }
