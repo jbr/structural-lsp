@@ -69,7 +69,7 @@ shutdown) · `src/operator.rs` (the operator channel) ·
 `src/workspace.rs` + `src/workspace/slot.rs` + `src/workspace/routing.rs` +
 `src/clock.rs` (one root's servers, their lifecycle, routing a call to them,
 and the clock residency runs on) · `src/session.rs` (a caller's binding) · `src/lsp/handle.rs`
-(one server on three threads) · `src/lsp/server.rs` (documents and queries) ·
+(one server on four threads) · `src/lsp/server.rs` (documents and queries) ·
 `src/lsp/adapter/` (all server-specific strings) · `src/tools/` (the three
 tools and the shared resolution pipeline) · `src/main.rs` (the front end).
 The full map, with the doc governing each subsystem, is the table in
