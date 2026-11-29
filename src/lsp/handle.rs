@@ -1,6 +1,6 @@
 //! A language server on its own threads, addressed through a blocking handle.
 //!
-//! Nothing here waits for a tool call to make progress. Three threads per
+//! Nothing here waits for a tool call to make progress. Four threads per
 //! server:
 //!
 //! - the **reader** turns the child's stdout into frames and pushes them,
@@ -11,7 +11,12 @@
 //!   server-initiated requests, and is the only thread that touches any of
 //!   it;
 //! - the **writer** owns the child's stdin, so wire order is enqueue order and
-//!   a server that stops reading blocks only this thread, never the owner.
+//!   a server that stops reading blocks only this thread, never the owner;
+//! - the **stderr reader** drains the child's stderr into the
+//!   [`ServerLog`](crate::lsp::server_log::ServerLog) sink, line by line, so
+//!   a server never blocks on a full pipe. It is detached rather than
+//!   joined: it ends at the pipe's end, which a descendant holding the
+//!   write end can delay indefinitely.
 //!
 //! Callers hold a [`ServerHandle`] and block on [`ServerHandle::request`],
 //! [`ServerHandle::notify`] and [`ServerHandle::wait_ready`]. Every blocking
@@ -91,7 +96,7 @@ use mcplease::types::{
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::BufReader;
-use std::process::{Child, ChildStdin, ChildStdout, Stdio};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
@@ -102,6 +107,7 @@ mod child;
 mod messages;
 mod owner;
 mod progress;
+mod settings;
 mod startup;
 mod workers;
 use child::OwnedChild;
@@ -110,7 +116,8 @@ use messages::{
 };
 use owner::Owner;
 use progress::ProgressTokens;
-use workers::{reader_loop, writer_loop};
+pub use settings::Settings;
+use workers::{reader_loop, stderr_loop, writer_loop};
 
 #[cfg(test)]
 mod tests;
@@ -130,70 +137,6 @@ pub const PROBE_METHOD: &str = "$/structural/ping";
 /// can be stranded by a grandchild that inherited the server's stdout; the
 /// process is exiting anyway and the thread holds nothing but a dead pipe.
 const JOIN_GUARD: Duration = Duration::from_secs(2);
-
-/// Capacities and timers for one server connection. Every field bounds a
-/// count, not a size; see the module docs.
-#[derive(Debug, Clone)]
-pub struct Settings {
-    /// Messages queued for the owner: server frames, the writer's reports
-    /// and callers' doorbells. The reader blocks when it is full.
-    pub inbound_cap: usize,
-    /// Commands queued by callers for the owner. Callers are refused when it
-    /// is full; nothing the server sends counts against it.
-    pub command_cap: usize,
-    /// Frames queued for the writer thread.
-    pub writer_cap: usize,
-    /// Admitted operations (requests and readiness waits) not yet finished.
-    pub pending_cap: usize,
-    /// Progress tokens open at once. A server past this is treated as broken.
-    pub progress_token_cap: usize,
-    /// Whether `window/workDoneProgress/create` alone counts as outstanding
-    /// work, as it does for every server that begins the work it reserved a
-    /// token for. `false` for a server that reserves a token and never
-    /// reports through it, which would otherwise never be idle
-    /// (docs/servers.md).
-    pub progress_create_is_work: bool,
-    /// Diagnostic event log entries retained; oldest are dropped first.
-    pub event_cap: usize,
-    /// The inactivity backstop for requests and notifications.
-    pub backstop: Duration,
-    /// Silence, with work pending, before a liveness probe is sent. One
-    /// probe is outstanding at a time; the next follows another silence.
-    pub probe_after: Duration,
-    /// How long a graceful `shutdown`/`exit` may take before the child is
-    /// killed regardless. A few seconds: the owner's own exit waits on it,
-    /// and a killed server loses only what it had not written down
-    /// (`docs/shutdown.md`).
-    pub shutdown_grace: Duration,
-    /// What to answer a server's `workspace/configuration` request with,
-    /// one copy per requested item. `Null` is "no opinion", which hands the
-    /// server its own defaults.
-    ///
-    /// The one field here that is not a bound. It belongs to the
-    /// connection because the answer must be ready when the request
-    /// arrives, which is before any caller is involved: deno 2.9.6 asks
-    /// during startup and serves **nothing at all** for the rest of the
-    /// session when the answer is `null` (docs/servers.md).
-    pub configuration: Value,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            inbound_cap: 1024,
-            command_cap: 256,
-            writer_cap: 64,
-            pending_cap: 256,
-            progress_token_cap: 4096,
-            progress_create_is_work: true,
-            event_cap: 2000,
-            backstop: Duration::from_secs(90),
-            probe_after: Duration::from_secs(20),
-            shutdown_grace: Duration::from_secs(2),
-            configuration: Value::Null,
-        }
-    }
-}
 
 /// Routine metadata about a connection. Deliberately does not carry the
 /// event log; [`ServerHandle::capture_events`] is the diagnostic path.
@@ -234,7 +177,9 @@ pub struct ServerHandle {
 
 impl ServerHandle {
     /// Spawn `command` with default [`Settings`] and the [`StandardIdle`]
-    /// policy. stderr is inherited so server logs reach the terminal.
+    /// policy. Its stderr is piped and each line written to this process's
+    /// stderr after the executable's name
+    /// ([`Prefixed`](crate::lsp::server_log::Prefixed)).
     pub fn spawn(command: &str, args: &[String]) -> Result<Self> {
         Self::spawn_with(command, args, Settings::default(), Box::new(StandardIdle))
     }

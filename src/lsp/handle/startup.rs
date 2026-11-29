@@ -14,7 +14,11 @@ pub(super) fn spawn(
         .join(" ");
     let mut child =
         OwnedChild::spawn(command, args).with_context(|| format!("spawning `{label}`"))?;
-    let (stdin, stdout) = child.pipes()?;
+    let (stdin, stdout, stderr) = child.pipes()?;
+    let mut log = settings.log.clone();
+    if log.server.is_empty() {
+        log.server = command.to_string();
+    }
 
     let (inbox_tx, inbox_rx) = mpsc::sync_channel::<OwnerMsg>(settings.inbound_cap);
     let (commands_tx, commands_rx) = mpsc::sync_channel::<Command>(settings.command_cap);
@@ -24,6 +28,19 @@ pub(super) fn spawn(
     let writer_terminating = Arc::new(AtomicBool::new(false));
 
     let spawned = (|| -> Result<(JoinHandle<()>, JoinHandle<()>)> {
+        // Detached: its handle is dropped here and nothing joins it. The
+        // thread ends at the end of the server's stderr, and a descendant
+        // that left the server's process group and still holds the write
+        // end can delay that indefinitely; a teardown or a drop that waited
+        // on it would wait with it, where shutdown is bounded by the grace
+        // window (docs/shutdown.md). It holds only the pipe and the sink.
+        drop(
+            spawn_thread(
+                "lsp-stderr",
+                Box::new(move || stderr_loop(BufReader::new(stderr), log)),
+            )
+            .context("spawning stderr thread")?,
+        );
         let reader = spawn_thread(
             "lsp-reader",
             Box::new({

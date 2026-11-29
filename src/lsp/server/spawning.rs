@@ -7,6 +7,7 @@ use crate::discovery::skip::IgnorePatterns;
 use crate::lsp::adapter::{Adapter, merge_options};
 use crate::lsp::handle::{ServerHandle, Settings, Stopper};
 use crate::lsp::positions::Encoding;
+use crate::lsp::server_log::{ServerLog, ServerLogging};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -117,11 +118,14 @@ impl LspServer {
     /// and stop — a child that is still handshaking. Most callers want
     /// [`LspServer::start`], which does both. `ignore` is the workspace's
     /// patterns, which every census of this server's tree walks with
-    /// (`docs/discovery.md`).
+    /// (`docs/discovery.md`); `log` is where the server's stderr goes, each
+    /// line attributed to the adapter's name and `root`
+    /// (`docs/transport.md`).
     pub fn spawn(
         adapter: Arc<dyn Adapter>,
         root: &Path,
         ignore: &IgnorePatterns,
+        log: &Arc<dyn ServerLog>,
     ) -> Result<Spawning> {
         let argv = adapter.command();
         let (command, args) = argv
@@ -133,6 +137,7 @@ impl LspServer {
             configuration: adapter.workspace_configuration(),
             backstop: adapter.backstop(),
             progress_create_is_work: adapter.progress_create_is_work(),
+            log: ServerLogging::new(Arc::clone(log), adapter.name(), root),
             ..Settings::default()
         };
         // Before the process exists: whatever is written after this is
@@ -159,7 +164,12 @@ impl LspServer {
     /// Spawning and `initialize` are separable — see [`LspServer::spawn`] —
     /// because a host has to be able to stop a child that is still
     /// handshaking, and the handshake is the slow part.
-    pub fn start(adapter: Arc<dyn Adapter>, root: &Path, ignore: &IgnorePatterns) -> Result<Self> {
-        Self::spawn(adapter, root, ignore)?.initialize()
+    pub fn start(
+        adapter: Arc<dyn Adapter>,
+        root: &Path,
+        ignore: &IgnorePatterns,
+        log: &Arc<dyn ServerLog>,
+    ) -> Result<Self> {
+        Self::spawn(adapter, root, ignore, log)?.initialize()
     }
 }

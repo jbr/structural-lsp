@@ -123,6 +123,7 @@ impl Host {
                     self.lifetime.clone(),
                     Arc::clone(&self.clock),
                     Arc::clone(&self.operator),
+                    Arc::clone(&self.server_log),
                 ));
                 workspaces.insert(key, Arc::clone(&entry));
                 // The workspace watches its own tree: an event batch re-runs

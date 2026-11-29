@@ -216,7 +216,7 @@ fn concurrent_force_and_stop_interrupt_initialization() {
 #[test]
 fn every_thread_start_failure_reclaims_child() {
     needs_python!();
-    for stage in ["lsp-reader", "lsp-writer", "lsp-owner"] {
+    for stage in ["lsp-stderr", "lsp-reader", "lsp-writer", "lsp-owner"] {
         let peers = Peers::new(stage);
         let mock = force_mock(stage, &peers.path);
         let mut peer = None;

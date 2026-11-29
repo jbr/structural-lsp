@@ -368,7 +368,9 @@ server keeps whatever measurement it carries.
 `LspServer::spawn` produces a `Spawning` — a child that exists and can be
 stopped but has not yet handshaken — and `Spawning::initialize` completes it
 (`src/lsp/server/spawning.rs`). It takes the workspace's compiled `ignore`
-patterns, which every census of the server's tree walks with, and takes
+patterns, which every census of the server's tree walks with, and the
+host's server log, which the server's stderr goes to attributed to the
+adapter's name and the root ([transport.md](transport.md)); and it takes
 the first census before the process exists.
 The split is what lets shutdown reach a child mid-handshake
 ([shutdown.md](shutdown.md)). `LspServer::start` is the convenience of both,

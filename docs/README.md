@@ -48,7 +48,7 @@ MCP front end            embedded agents
               |              the running server for each
           LspServer          documents owned, LSP spoken, adapter consulted
               |
-         ServerHandle        three threads, one child process
+         ServerHandle        four threads, one child process
 ```
 
 ## The governing rule
@@ -84,7 +84,7 @@ Every other invariant here is a consequence, and they are stated in full in
 | The correctness contract every other doc inherits | [correctness.md](correctness.md) | `src/lsp/server.rs`, `src/lsp/handle.rs`, `src/tools/resolution.rs` |
 | Host, workspaces, sessions, slots — who owns a server and who may use it, and how a call is routed to servers | [ownership.md](ownership.md) | `src/host.rs`, `src/host/binding.rs`, `src/host/launch.rs`, `src/host/lifetime.rs`, `src/workspace.rs`, `src/workspace/routing.rs`, `src/workspace/slot.rs`, `src/session.rs` |
 | Shutdown — soft admission, force reach, process trees, signals and EOF | [shutdown.md](shutdown.md) | `src/host.rs`, `src/host/launch.rs`, `src/host/lifetime.rs`, `src/lsp/handle/owner/lifecycle.rs`, `src/main.rs` |
-| The transport — one server on three threads, the backstop, the probe, the bounds | [transport.md](transport.md) | `src/lsp/handle.rs` (+ `src/lsp/handle/`), `src/lsp/framing.rs`, `src/lsp/jsonrpc.rs`, `src/lsp/handlers.rs` |
+| The transport — one server on four threads, the backstop, the probe, the bounds, and where a server's stderr goes | [transport.md](transport.md) | `src/lsp/handle.rs` (+ `src/lsp/handle/`), `src/lsp/server_log.rs`, `src/lsp/framing.rs`, `src/lsp/jsonrpc.rs`, `src/lsp/handlers.rs` |
 | Servers and adapters — what each language server needs said to it, and `structural.toml` | [servers.md](servers.md) | `src/lsp/adapter.rs` (+ `src/lsp/adapter/`), `src/lsp/server.rs`, `src/config.rs` (+ `src/config/`) |
 | Resolution — a name or an anchor to one identity, or a listing that says why not | [resolution.md](resolution.md) | `src/tools/resolution.rs` (+ `src/tools/resolution/`), `src/lsp/definition.rs`, `src/lsp/anchor.rs`, `src/lsp/shape.rs` |
 | The three tools — `definition`, `references`, `rename`, their views, and how answers render | [tools.md](tools.md) | `src/tools.rs`, `src/tools/definition.rs`, `src/tools/references.rs`, `src/tools/rename.rs`, `src/tools/listing.rs`, `src/tools/hits.rs` |

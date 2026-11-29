@@ -14,7 +14,10 @@ impl OwnedChild {
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
+            // Piped, not inherited: a server's log lines go to the host's
+            // `ServerLog`, not straight to whatever terminal the host
+            // started on (docs/transport.md).
+            .stderr(Stdio::piped());
         // The child becomes its own process-group leader before exec. Never
         // signal the parent's group. Descendants that detach are not covered.
         #[cfg(unix)]
@@ -25,11 +28,12 @@ impl OwnedChild {
         command.spawn().map(|child| Self(Some(child)))
     }
 
-    pub(super) fn pipes(&mut self) -> Result<(ChildStdin, ChildStdout)> {
+    pub(super) fn pipes(&mut self) -> Result<(ChildStdin, ChildStdout, ChildStderr)> {
         let child = self.0.as_mut().expect("child not reaped before startup");
         let stdin = child.stdin.take().context("child stdin was not piped")?;
         let stdout = child.stdout.take().context("child stdout was not piped")?;
-        Ok((stdin, stdout))
+        let stderr = child.stderr.take().context("child stderr was not piped")?;
+        Ok((stdin, stdout, stderr))
     }
 
     pub(super) fn kill_and_reap(&mut self) {

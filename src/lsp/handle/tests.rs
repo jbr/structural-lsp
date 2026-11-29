@@ -20,6 +20,7 @@ fn test_settings() -> Settings {
         event_cap: 200,
         backstop: Duration::from_secs(5),
         shutdown_grace: Duration::from_millis(500),
+        log: crate::lsp::server_log::ServerLogging::default(),
     }
 }
 
@@ -115,6 +116,7 @@ mod force;
 mod generation;
 mod lifecycle;
 mod readiness;
+mod stderr;
 
 impl ServerHandle {
     /// A second caller-side handle onto the same connection, for tests

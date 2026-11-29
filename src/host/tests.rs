@@ -15,6 +15,7 @@ mod fixtures;
 mod observation;
 mod operator;
 mod selection;
+mod server_log;
 
 /// Bind an agent and wait for the launches that binding started, the way the
 /// first query does (`../../docs/ownership.md`). Binding itself starts every

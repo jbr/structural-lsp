@@ -76,6 +76,7 @@ impl Session {
             lifetime,
             Arc::new(crate::clock::SystemClock),
             Arc::new(crate::operator::Stderr),
+            Arc::new(crate::lsp::server_log::Prefixed),
         ));
         entry.observe(
             evidence,

@@ -16,6 +16,7 @@ use crate::clock::{Clock, SystemClock};
 use crate::config::{self, Config};
 use crate::discovery::skip::IgnorePatterns;
 use crate::lsp::server::LspServer;
+use crate::lsp::server_log::{Prefixed, ServerLog};
 use crate::operator::{Operator, Stderr};
 use crate::workspace::{ServerSlot, SlotState, Workspace, canonical_root};
 use anyhow::Result;
@@ -130,6 +131,10 @@ pub(crate) struct Entry {
     /// Where this workspace's transitions are reported: the host's
     /// operator (`docs/operator.md`).
     operator: Arc<dyn Operator>,
+    /// Where the stderr of every server launched here goes: the host's
+    /// server log, held out here so a launch reaches it without the
+    /// workspace lock (`docs/transport.md`).
+    server_log: Arc<dyn ServerLog>,
     /// The languages already reported as present with no server, so each
     /// is reported once per workspace however often evidence refreshes.
     unserved_reported: Mutex<BTreeSet<String>>,
@@ -144,6 +149,7 @@ impl Entry {
         lifetime: Lifetime,
         clock: Arc<dyn Clock>,
         operator: Arc<dyn Operator>,
+        server_log: Arc<dyn ServerLog>,
     ) -> Self {
         let root = workspace.root().to_path_buf();
         let ignore = workspace.ignore_patterns().clone();
@@ -160,6 +166,7 @@ impl Entry {
             idle_eviction,
             observer_stop: Mutex::new(None),
             operator,
+            server_log,
             unserved_reported: Mutex::new(BTreeSet::new()),
         };
         entry.report_built();
@@ -371,6 +378,10 @@ pub struct Host {
     /// (`docs/operator.md`). Cloned into each entry; [`Stderr`] unless
     /// the host was built [`with_operator`](Host::with_operator).
     operator: Arc<dyn Operator>,
+    /// Where the stderr of every server the host launches goes
+    /// (`docs/transport.md`). Cloned into each entry; [`Prefixed`] unless
+    /// the host was built [`with_server_log`](Host::with_server_log).
+    server_log: Arc<dyn ServerLog>,
     /// Where each new workspace's configuration comes from: the
     /// `structural.toml` at its root, unless the host was built
     /// [`with_config_source`](Host::with_config_source).
@@ -400,6 +411,7 @@ impl Host {
             clock: Arc::new(SystemClock),
             source_factory: Mutex::new(observation::default_source_factory()),
             operator: Arc::new(Stderr),
+            server_log: Arc::new(Prefixed),
             config_source: config::from_file(),
         }
     }
@@ -411,6 +423,17 @@ impl Host {
     /// has when the workspace is created.
     pub fn with_operator(mut self, operator: Arc<dyn Operator>) -> Self {
         self.operator = operator;
+        self
+    }
+
+    /// Send the lines every language server writes to its stderr to `log`,
+    /// each with the server's name and its workspace root, instead of
+    /// writing them to this process's stderr (`docs/transport.md`). Not
+    /// the operator: these are the servers' own lines, as many as they
+    /// print. Set before any agent binds: a workspace takes the log the
+    /// host has when the workspace is created.
+    pub fn with_server_log(mut self, log: Arc<dyn ServerLog>) -> Self {
+        self.server_log = log;
         self
     }
 

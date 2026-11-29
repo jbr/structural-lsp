@@ -1,6 +1,7 @@
-//! The reader and writer threads.
+//! The reader, writer and stderr threads.
 
 use super::*;
+use crate::lsp::server_log::{ServerLogging, read_lines};
 
 /// Frames from the server into the owner's inbox. The send blocks when the
 /// inbox is full: that is backpressure on the child, by design.
@@ -82,6 +83,22 @@ pub(super) fn writer_loop(
             }
         }
     }
+}
+
+/// The server's stderr, line by line, into its sink, until the pipe ends.
+///
+/// Every byte is read whatever the sink does, so the server never blocks
+/// on a full pipe: a sink that panics is not called again for this server,
+/// and the rest of its stderr is read and dropped.
+pub(super) fn stderr_loop(stderr: BufReader<ChildStderr>, log: ServerLogging) {
+    let mut delivering = true;
+    read_lines(stderr, |line| {
+        if delivering {
+            let delivered =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| log.line(line)));
+            delivering = delivered.is_ok();
+        }
+    });
 }
 
 pub(super) fn acknowledge(ack: Option<Sender<Result<()>>>, outcome: Result<()>) {

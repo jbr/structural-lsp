@@ -73,6 +73,9 @@ pub(crate) fn reaped(pid: i32) {
 /// exchanges with its server before it takes the workspace lock to
 /// publish.
 ///
+/// `stderr` writes one line to stderr when it starts, naming its label,
+/// so a test can see where a server's stderr goes (`docs/transport.md`).
+///
 /// `wedged` is a server that is alive and never finishes: it answers
 /// everything else, liveness probes included, but records `NEVER` for a
 /// `test/never` request and `SHUTDOWN` for a `shutdown` request and answers
@@ -106,6 +109,10 @@ def note(what):
             handle.write("%s %s %d\n" % (what, label, os.getpid()))
 
 note("START")
+
+if mode == "stderr":
+    sys.stderr.write("a line from %s\n" % label)
+    sys.stderr.flush()
 
 if mode == "die":
     sys.exit(1)

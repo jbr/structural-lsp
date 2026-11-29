@@ -1,6 +1,12 @@
 use super::*;
 use crate::lsp::adapter::rust_analyzer::RustAnalyzer;
+use crate::lsp::server_log::{Prefixed, ServerLog};
 use serde_json::json;
+
+/// Where the servers these tests start write their stderr: this process's.
+fn printed() -> Arc<dyn ServerLog> {
+    Arc::new(Prefixed)
+}
 
 #[cfg(unix)]
 mod spawning;
@@ -47,6 +53,7 @@ fn cold_start_waits_for_quiescence() {
         std::sync::Arc::new(RustAnalyzer),
         &root,
         &IgnorePatterns::default(),
+        &printed(),
     )
     .unwrap();
     session
@@ -79,6 +86,7 @@ fn deleting_an_opened_document_closes_it_on_the_server_and_recovers() {
         std::sync::Arc::new(RustAnalyzer),
         &root,
         &IgnorePatterns::default(),
+        &printed(),
     )
     .unwrap();
     session.wait_ready().expect("cold start reaches quiescence");
@@ -163,7 +171,7 @@ fn rust_analyzer_leaves_out_what_git_ignores_and_reads_what_a_pattern_keeps() {
 
     let found = |patterns: &IgnorePatterns| {
         let mut session =
-            LspServer::start(std::sync::Arc::new(RustAnalyzer), tree.path(), patterns).unwrap();
+            LspServer::start(Arc::new(RustAnalyzer), tree.path(), patterns, &printed()).unwrap();
         session.wait_ready().expect("the cold start settles");
         let named = |query: &str| -> bool {
             session

@@ -1,7 +1,8 @@
-# The transport: one language server, three threads
+# The transport: one language server, four threads
 
 `src/lsp/handle.rs` (+ `src/lsp/handle/`) runs one language server as a child
-process and exposes a blocking `ServerHandle`. Underneath it are three pure
+process and exposes a blocking `ServerHandle`; `src/lsp/server_log.rs` is
+where the server's stderr goes. Underneath it are three pure
 modules with no I/O: `src/lsp/framing.rs` (the wire), `src/lsp/jsonrpc.rs`
 (classification) and `src/lsp/handlers.rs` (replies to server-initiated
 requests).
@@ -19,6 +20,8 @@ caller in order to keep the protocol moving.
   server-initiated requests, and is the only thread that touches any of it.
 - **writer** — owns the child's stdin, so wire order is enqueue order and a
   server that stops reading blocks only this thread.
+- **stderr reader** — drains the child's stderr into the host's server log,
+  line by line (below), so a server never blocks on a full stderr pipe.
 
 Callers hold a `ServerHandle` (every method takes `&self`) and block on
 `request`, `notify` and `wait_ready`. When idle the owner wakes at most
@@ -74,7 +77,7 @@ caller outbound.
 | `event_cap` | 2000 | diagnostic event-log entries retained, oldest dropped |
 | `backstop` | 90 s | the inactivity backstop |
 | `probe_after` | 20 s | silence, with work pending, before a probe |
-| `shutdown_grace` | 5 s | graceful `shutdown`/`exit` before the child is killed |
+| `shutdown_grace` | 2 s | graceful `shutdown`/`exit` before the child is killed |
 
 A caller whose operation cannot be queued gets an error naming the queue. The
 queue a caller is admitted to is the command queue, which nothing the server
@@ -97,6 +100,50 @@ terminated instead.
 operations, a one-line summary of the last message and how long ago, and the
 failure reason once a connection has failed). It deliberately does not carry
 the event log; `capture_events` is the diagnostic path.
+
+## A server's stderr
+
+A server's stderr is piped, not inherited. Inherited, a server's own log
+lines — rust-analyzer's `WARN notify error: …` — went straight to the
+terminal of whatever process embedded structural, outside that process's
+logging and its levels, and a server orphaned by a host that died kept
+writing to the dead host's terminal.
+
+The stderr reader reads the pipe line by line and hands each line to the
+`ServerLog` in `Settings::log`, as a `ServerLine`: the server's adapter
+name, the workspace root it was started for, and the text. Each line is
+delivered without its `\n` or `\r\n`, with invalid UTF-8 replaced rather
+than the line dropped. A line longer than `LINE_CAP` (16 KiB) is cut there
+and delivered with a marker naming the cap, and the rest of it is read up
+to its newline and dropped, so a server printing without newlines costs a
+bounded buffer. A last line with no newline is delivered when the pipe
+ends.
+
+Every byte is read whatever the sink does: the server blocks on a write
+once the pipe is full, so a sink that stopped reading would stall the
+server, and with it the handshake or query waiting on it. A sink is
+called on the stderr thread, in the order the server wrote, and returns
+promptly. One that panics is not called again for that server, and the
+rest of the server's stderr is read and dropped.
+
+The sink is the host's, set by `Host::with_server_log` before any agent
+binds and cloned into each workspace like the operator, and
+`LspServer::spawn` attributes it to its adapter and root. The default,
+`server_log::Prefixed`, writes each line to the process's own stderr as
+`<server> (<root>): <line>`; an MCP client reads `structural-lsp
+serve`'s stderr into its log, so there a standalone server's lines are in
+that log, attributed. A handle spawned outside a workspace attributes its lines to
+its executable. This is not the operator channel
+([operator.md](operator.md)): an operator event is a host transition,
+reported once, and a server's log is whatever it prints, as often as it
+prints it.
+
+The stderr reader is the one worker never joined. It ends at the end of
+the pipe, and a descendant that left the server's process group while
+holding the write end can delay that indefinitely; a teardown that
+waited for it would no longer be bounded by the grace window
+([shutdown.md](shutdown.md)). It is detached at spawn and holds only the
+pipe and the sink.
 
 ## Framing and classification
 
@@ -127,4 +174,5 @@ is the reliable path when the inbox is full, the command the fast one. Both
 converge on the sequence in [shutdown.md](shutdown.md). A worker thread that
 cannot be joined within `JOIN_GUARD` (2 s) is detached — a reader can be
 stranded by a grandchild that inherited the server's stdout, and the thread
-holds nothing but a dead pipe.
+holds nothing but a dead pipe. The stderr reader is not joined at all
+(above).

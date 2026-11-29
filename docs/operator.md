@@ -116,6 +116,11 @@ host's operator when it is created and holds it for its life. Without
 `Session::new` workspace — the command-line path and in-process tests —
 reports to `Stderr`.
 
+A language server's own stderr is not an event and never reaches the
+operator: it goes, line by line, to the host's server log
+(`Host::with_server_log`, [transport.md](transport.md)), whose default
+writes it to stderr after the server's name.
+
 `event` is called on whichever thread made the transition: a launcher
 thread, the observation thread, or the binding caller. `Fallback` is
 emitted under the workspace lock (that is what orders it before

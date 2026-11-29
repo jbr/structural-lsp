@@ -153,6 +153,8 @@ Language servers start when structural-lsp does, but the MCP handshake does not
 wait for them; the first tool call does. Facts an agent cannot act
 on — a server that would not start, a fallback taken, a language nothing
 serves — are written to stderr and sent to the client as MCP log messages.
+Each language server's own stderr is written to stderr too, line by line,
+after the server's name and project.
 
 ## Languages
 
@@ -231,8 +233,10 @@ The crate is also a library. A harness that runs several agents creates one
 that returns; agents in the same project share servers, and
 `Host::agent_ended` releases one agent's interest without touching
 another's. `Host::with_config_source` replaces reading `structural.toml` with
-a function returning a typed `Config`, and `Host::with_operator` redirects
-the operator events that otherwise go to stderr. This surface is not yet
+a function returning a typed `Config`, `Host::with_operator` redirects
+the operator events that otherwise go to stderr, and `Host::with_server_log`
+does the same for the lines the language servers write to their own
+stderr. This surface is not yet
 stable. [docs/ownership.md](docs/ownership.md) describes the model.
 
 ## Development
