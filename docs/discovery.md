@@ -27,6 +27,15 @@ over rather than ending the matter. The catalogue itself is generated:
 evidence into the shipped entries ([`catalogue.md`](catalogue.md)), so a
 score in the catalogue cannot exist without the run that produced it.
 
+Warming is eager. Binding a workspace starts every server its evidence
+calls for, each launch on its own thread and independent of the others
+([`ownership.md`](ownership.md)), rather than waiting for the first query
+or the first edit: rust-analyzer can take minutes to become useful, and an
+agent that only reads code never edits a file. Two things are decided
+rather than missing. Launches are not staggered or scheduled against CPU;
+a limit can be added if experience calls for one. And a server that is not
+installed is reported with its install hint and never installed.
+
 The layout is not final. The workspace's own watcher re-runs this walk
 when the tree changes ([`observation.md`](observation.md)): a tree that
 grows a language gets its slot without a restart, and what warms is the

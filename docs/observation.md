@@ -73,8 +73,7 @@ launches nothing. And plain activity never relaunches anything: a batch
 that changes nothing, or an edit in a language the workspace already
 serves, does not resurrect a stopped or failed server. Filesystem
 activity is not an unconditional keepalive — build output and background
-generators must not keep a process alive or bring one back
-(`../backlog/discovery/README.md`, the signal table it was agreed from).
+generators must not keep a process alive or bring one back.
 Reactivation after eviction is the demand path itself: the next query
 acquires what it needs, exactly as it would on a cold slot (residency,
 below). An edit never does — the row's answer is that a strong signal
