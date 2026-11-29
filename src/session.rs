@@ -174,7 +174,8 @@ impl Session {
         self.workspace.warm(scope, None);
     }
 
-    /// Run one tool call: take the workspace as [`Session::acquire`] does,
+    /// Run one tool call: admit it, start what its scope and language need,
+    /// take the workspace,
     /// run `body` under it, and return its answer — unless the host's
     /// shutdown was requested before `body` returned, in which case a
     /// successful answer is discarded and the call fails.
