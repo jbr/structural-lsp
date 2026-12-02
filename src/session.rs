@@ -77,6 +77,10 @@ impl Session {
             Arc::new(crate::clock::SystemClock),
             Arc::new(crate::operator::Stderr),
             Arc::new(crate::lsp::server_log::Prefixed),
+            // The standalone path: the session's servers run in the
+            // process's own environment, as before
+            // (`docs/ownership.md`).
+            std::env::vars_os().collect(),
         ));
         entry.observe(
             evidence,

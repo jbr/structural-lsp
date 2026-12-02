@@ -95,6 +95,7 @@ use mcplease::types::{
 };
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::ffi::OsString;
 use std::io::BufReader;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Stdio};
 use std::sync::Arc;
@@ -180,19 +181,32 @@ impl ServerHandle {
     /// policy. Its stderr is piped and each line written to this process's
     /// stderr after the executable's name
     /// ([`Prefixed`](crate::lsp::server_log::Prefixed)).
-    pub fn spawn(command: &str, args: &[String]) -> Result<Self> {
-        Self::spawn_with(command, args, Settings::default(), Box::new(StandardIdle))
+    pub fn spawn(
+        command: &str,
+        args: &[String],
+        env: &HashMap<OsString, OsString>,
+    ) -> Result<Self> {
+        Self::spawn_with(
+            command,
+            args,
+            env,
+            Settings::default(),
+            Box::new(StandardIdle),
+        )
     }
 
     /// Spawn with explicit settings and readiness policy. This is the
-    /// injection point for tests and for per-server adapters.
+    /// injection point for tests and for per-server adapters. `env` is the
+    /// environment the child runs in, cleared of the host's own
+    /// (`docs/servers.md`).
     pub fn spawn_with(
         command: &str,
         args: &[String],
+        env: &HashMap<OsString, OsString>,
         settings: Settings,
         policy: Box<dyn ReadinessPolicy>,
     ) -> Result<Self> {
-        startup::spawn(command, args, settings, policy, |name, task| {
+        startup::spawn(command, args, env, settings, policy, |name, task| {
             thread::Builder::new().name(name.into()).spawn(task)
         })
     }

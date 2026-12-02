@@ -11,6 +11,7 @@ use fixtures::{alive, asymmetric_fixture, wait_for_launches};
 
 mod binding;
 mod config;
+mod environment;
 mod fixtures;
 mod observation;
 mod operator;
@@ -22,7 +23,8 @@ mod server_log;
 /// server and joins none of them — the MCP handshake must not wait on an
 /// index — so a test that asserts about processes does the waiting here.
 pub(super) fn bound(host: &Host, agent: &str, root: &std::path::Path) -> Session {
-    let session = host.agent_started(AgentId::new(agent), root);
+    let env = crate::test_support::process_env();
+    let session = host.agent_started(AgentId::new(agent), root, &env);
     session.activate(None);
     session
 }

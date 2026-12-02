@@ -8,10 +8,20 @@ use super::*;
 pub(super) struct OwnedChild(Option<Child>);
 
 impl OwnedChild {
-    pub(super) fn spawn(command: &str, args: &[String]) -> std::io::Result<Self> {
-        let mut command = std::process::Command::new(command);
+    pub(super) fn spawn(
+        command: &str,
+        args: &[String],
+        env: &std::collections::HashMap<std::ffi::OsString, std::ffi::OsString>,
+    ) -> std::io::Result<Self> {
+        let resolved = Self::resolve_on_map_path(command, env);
+        let mut command = std::process::Command::new(&resolved);
         command
             .args(args)
+            // The binding's environment, and nothing else: the lookup
+            // above already ran on the map's `PATH`, not the host's
+            // (`docs/servers.md`).
+            .env_clear()
+            .envs(env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             // Piped, not inherited: a server's log lines go to the host's
@@ -26,6 +36,61 @@ impl OwnedChild {
             command.process_group(0);
         }
         command.spawn().map(|child| Self(Some(child)))
+    }
+
+    /// The absolute path of the first executable `command` names on the
+    /// map's `PATH`, in order; `command` itself when it carries a `/`,
+    /// the map names no `PATH`, or nothing there matches. Resolving here
+    /// keeps the platform's fast spawn path with the environment
+    /// replaced: on Darwin a changed `PATH` with a bare program leaves
+    /// `posix_spawn` for fork/exec (`docs/servers.md`).
+    fn resolve_on_map_path(
+        command: &str,
+        env: &std::collections::HashMap<std::ffi::OsString, std::ffi::OsString>,
+    ) -> std::path::PathBuf {
+        if command.contains('/') {
+            return std::path::PathBuf::from(command);
+        }
+        let Some(path) = env.get(std::ffi::OsStr::new("PATH")) else {
+            return std::path::PathBuf::from(command);
+        };
+        // Relative and empty components resolve against the launch
+        // directory: the child inherits ours, since none is set. An
+        // unreadable launch directory skips those components.
+        let cwd = std::env::current_dir().ok();
+        for dir in std::env::split_paths(path) {
+            let dir = if dir.as_os_str().is_empty() {
+                let Some(cwd) = &cwd else { continue };
+                cwd.clone()
+            } else if dir.is_relative() {
+                let Some(cwd) = &cwd else { continue };
+                cwd.join(&dir)
+            } else {
+                dir
+            };
+            let candidate = dir.join(command);
+            if Self::is_executable(&candidate) {
+                return candidate;
+            }
+        }
+        std::path::PathBuf::from(command)
+    }
+
+    /// Whether `path` names a file the spawn may execute: present, a
+    /// file, and carrying an execute bit.
+    #[cfg(unix)]
+    fn is_executable(path: &std::path::Path) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata()
+            .map(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+
+    /// Whether `path` names a file the spawn may execute. Non-Unix
+    /// targets have no execute bit; presence as a file decides.
+    #[cfg(not(unix))]
+    fn is_executable(path: &std::path::Path) -> bool {
+        path.is_file()
     }
 
     pub(super) fn pipes(&mut self) -> Result<(ChildStdin, ChildStdout, ChildStderr)> {

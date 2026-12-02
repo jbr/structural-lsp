@@ -54,8 +54,11 @@ fn main() -> anyhow::Result<()> {
             .with_context(|| format!("workspace root `{}` does not exist", root.display()))?;
         // Bound so that a call naming another `workspace` binds the same
         // agent through this host, sharing that root's servers
-        // (`docs/ownership.md`).
-        let session = host.bind(AgentId::mcp(), &root);
+        // (`docs/ownership.md`). The standalone binary runs its servers in
+        // its own environment, as before.
+        let env: std::collections::HashMap<std::ffi::OsString, std::ffi::OsString> =
+            std::env::vars_os().collect();
+        let session = host.bind(AgentId::mcp(), &root, &env);
         let instructions = "\
 You have LSP-backed code intelligence: `definition` (go to definition and \
 other IDE views), `references` (find all references), `rename` (rename a \

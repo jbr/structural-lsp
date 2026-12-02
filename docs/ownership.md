@@ -70,12 +70,24 @@ workspace is created; a source that answered differently per caller would
 give every later caller on that root the first caller's configuration,
 which is why it is handed the root and nothing else. The key grows a
 configuration component the first time configuration can differ between
-callers on one root.
+callers on one root. The environment is the exception that stays out of
+the key: it differs between callers by design, and the workspace keeps
+the map of the binding that created it — every later binding to the root
+shares that map and its servers.
 
 ## Interest, not residency
 
-`Host::agent_started(agent, cwd)` binds an `AgentId` to the workspace at
-`cwd`, creating it on first use, and returns a `Session`. Interest is
+`Host::agent_started(agent, cwd, env)` binds an `AgentId` to the workspace
+at `cwd`, creating it on first use, and returns a `Session`. `env` is the
+environment the workspace's servers run in: the entry stores the map of
+the binding that creates the workspace, and every later binding to the
+same root shares it. A launch starts its server with that map and nothing
+else — `env_clear().envs(map)`, so a bare program name is looked up on
+the map's `PATH` (`servers.md`) — and a restart uses the stored map for
+the same reason the first start did: the host's own environment may not
+name the servers at all. The standalone binary passes its process's
+environment, so its behavior is unchanged; an embedding host passes the
+environment its agents' commands get. Interest is
 recorded before the map lock is released, so a concurrent `agent_ended`
 cannot release an entry out from under a caller that has not bound yet. The
 eager warm that follows happens *outside* the map lock, so one workspace's
@@ -89,9 +101,11 @@ plus index warm-up in front of the MCP front end's first byte — seconds on a
 warm index, longer than a client's negotiation timeout on a cold one — while
 buying no query a thing.
 
-`Host::bind(self: &Arc<Host>, agent, cwd)` is `agent_started` on a session
-that also records how to bind again: a `Weak<Host>` and the `AgentId`
-(`Rebind`, in `src/host/binding.rs`). The MCP front end binds this way; an
+`Host::bind(self: &Arc<Host>, agent, cwd, env)` is `agent_started` on a
+session that also records how to bind again: a `Weak<Host>`, the `AgentId`,
+and the environment map (`Rebind`, in `src/host/binding.rs`), so a call
+naming another `workspace` creates that workspace, if new, in the calling
+agent's map. The MCP front end binds this way; an
 embedded consumer and the tests may call either.
 
 `Host::agent_ended(agent)` removes that agent's interest wherever it was
@@ -290,7 +304,8 @@ hint.
 
 ## Sharing, in one sentence each
 
-- Two callers on one root share one workspace and one set of processes.
+- Two callers on one root share one workspace, one set of processes, and
+  the first binder's environment.
 - Concurrent demand on a cold slot produces exactly one launch, by the slot's
   election rather than by any coarse lock.
 - Releasing one agent's interest leaves the other agent's session working.

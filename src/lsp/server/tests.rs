@@ -49,11 +49,13 @@ fn events_with_method(session: &LspServer, method: &str) -> Vec<usize> {
 #[ignore = "spawns rust-analyzer; run explicitly with -- --ignored"]
 fn cold_start_waits_for_quiescence() {
     let root = scratch_fixture("cold-start");
+    let env = crate::test_support::process_env();
     let mut session = LspServer::start(
         std::sync::Arc::new(RustAnalyzer),
         &root,
         &IgnorePatterns::default(),
         &printed(),
+        &env,
     )
     .unwrap();
     session
@@ -82,11 +84,13 @@ fn cold_start_waits_for_quiescence() {
 #[ignore = "spawns rust-analyzer; run explicitly with -- --ignored"]
 fn deleting_an_opened_document_closes_it_on_the_server_and_recovers() {
     let root = scratch_fixture("delete-close");
+    let env = crate::test_support::process_env();
     let mut session = LspServer::start(
         std::sync::Arc::new(RustAnalyzer),
         &root,
         &IgnorePatterns::default(),
         &printed(),
+        &env,
     )
     .unwrap();
     session.wait_ready().expect("cold start reaches quiescence");
@@ -170,8 +174,15 @@ fn rust_analyzer_leaves_out_what_git_ignores_and_reads_what_a_pattern_keeps() {
     );
 
     let found = |patterns: &IgnorePatterns| {
-        let mut session =
-            LspServer::start(Arc::new(RustAnalyzer), tree.path(), patterns, &printed()).unwrap();
+        let env = crate::test_support::process_env();
+        let mut session = LspServer::start(
+            Arc::new(RustAnalyzer),
+            tree.path(),
+            patterns,
+            &printed(),
+            &env,
+        )
+        .unwrap();
         session.wait_ready().expect("the cold start settles");
         let named = |query: &str| -> bool {
             session

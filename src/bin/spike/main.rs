@@ -147,7 +147,10 @@ fn run_one(server: Server, options: &Options) -> Result<Report> {
         event_cap: 1_000_000,
         ..Settings::default()
     };
-    let handle = ServerHandle::spawn_with(command, args, settings, adapter.readiness_policy())?;
+    let env: std::collections::HashMap<std::ffi::OsString, std::ffi::OsString> =
+        std::env::vars_os().collect();
+    let handle =
+        ServerHandle::spawn_with(command, args, &env, settings, adapter.readiness_policy())?;
 
     let root_uri = url::Url::from_directory_path(&fixture)
         .map_err(|_| anyhow!("invalid fixture path {}", fixture.display()))?

@@ -36,6 +36,10 @@ while True:
             renames += 1
             uri = msg["params"]["textDocument"]["uri"]
             base = uri.rsplit("/", 2)[0]
+            # Closed before the reply is sent: the resync's notification
+            # then has no reader, whenever the exit below happens.
+            if renames == 2:
+                os.close(0)
             reply(msg, {"documentChanges": [
                 {"textDocument": {"uri": uri, "version": None}, "edits": [
                     {"range": rng(2, 4, 2, 9), "newText": "salute"},
@@ -43,7 +47,6 @@ while True:
                 {"kind": "rename", "oldUri": base + "/src/util.rs",
                  "newUri": base + "/src/helper.rs"}]})
             if renames == 2:
-                os.close(0)
                 os._exit(0)
         else:
             reply(msg, None)

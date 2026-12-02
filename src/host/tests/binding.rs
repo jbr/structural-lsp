@@ -12,7 +12,8 @@ fn a_call_elsewhere_binds_the_same_agent_and_shares_that_roots_servers() {
     };
     let (home_root, other_root) = (canonical_root(&home.root), canonical_root(&other.root));
     let host = Arc::new(Host::new());
-    let session = host.bind(AgentId::new("a"), &home.root);
+    let env = crate::test_support::process_env();
+    let session = host.bind(AgentId::new("a"), &home.root, &env);
     session.activate(None);
 
     let first = session
@@ -37,7 +38,7 @@ fn a_call_elsewhere_binds_the_same_agent_and_shares_that_roots_servers() {
         .elsewhere(Some(other.root.to_str().unwrap()))
         .unwrap();
     second.activate(None);
-    let neighbour = host.agent_started(AgentId::new("b"), &other.root);
+    let neighbour = host.agent_started(AgentId::new("b"), &other.root, &env);
     neighbour.activate(None);
     assert_eq!(other.launches(), launched, "one set of servers per root");
 
@@ -65,7 +66,8 @@ fn only_the_first_call_elsewhere_warms_the_whole_root() {
         return;
     };
     let host = Arc::new(Host::new());
-    let session = host.bind(AgentId::new("a"), &home.root);
+    let env = crate::test_support::process_env();
+    let session = host.bind(AgentId::new("a"), &home.root, &env);
     let named = other.root.to_str().unwrap();
     let first = session.elsewhere(Some(named)).unwrap();
     first.activate(None);
@@ -104,7 +106,8 @@ fn a_workspace_is_a_directory_relative_to_the_view() {
         return;
     };
     let host = Arc::new(Host::new());
-    let session = host.bind(AgentId::new("a"), &home.root);
+    let env = crate::test_support::process_env();
+    let session = host.bind(AgentId::new("a"), &home.root, &env);
 
     // A subdirectory of the same project is the same workspace, viewed
     // from the subdirectory; nothing is bound again.

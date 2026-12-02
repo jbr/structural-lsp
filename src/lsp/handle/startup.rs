@@ -4,6 +4,7 @@ use super::*;
 pub(super) fn spawn(
     command: &str,
     args: &[String],
+    env: &std::collections::HashMap<std::ffi::OsString, std::ffi::OsString>,
     settings: Settings,
     policy: Box<dyn ReadinessPolicy>,
     mut spawn_thread: impl FnMut(&str, Box<dyn FnOnce() + Send>) -> std::io::Result<JoinHandle<()>>,
@@ -13,7 +14,7 @@ pub(super) fn spawn(
         .collect::<Vec<_>>()
         .join(" ");
     let mut child =
-        OwnedChild::spawn(command, args).with_context(|| format!("spawning `{label}`"))?;
+        OwnedChild::spawn(command, args, env).with_context(|| format!("spawning `{label}`"))?;
     let (stdin, stdout, stderr) = child.pipes()?;
     let mut log = settings.log.clone();
     if log.server.is_empty() {

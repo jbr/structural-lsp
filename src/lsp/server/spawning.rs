@@ -11,6 +11,7 @@ use crate::lsp::server_log::{ServerLog, ServerLogging};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -120,12 +121,15 @@ impl LspServer {
     /// patterns, which every census of this server's tree walks with
     /// (`docs/discovery.md`); `log` is where the server's stderr goes, each
     /// line attributed to the adapter's name and `root`
-    /// (`docs/transport.md`).
+    /// (`docs/transport.md`); `env` is the environment the server runs in —
+    /// the binding's map, cleared of the host's own, so a bare program name
+    /// is looked up on the map's `PATH` (`docs/servers.md`).
     pub fn spawn(
         adapter: Arc<dyn Adapter>,
         root: &Path,
         ignore: &IgnorePatterns,
         log: &Arc<dyn ServerLog>,
+        env: &HashMap<OsString, OsString>,
     ) -> Result<Spawning> {
         let argv = adapter.command();
         let (command, args) = argv
@@ -146,8 +150,9 @@ impl LspServer {
         // (`docs/correctness.md`). The directories it skipped are sent in
         // `initialize` for the server to leave out.
         let census = Census::take(root, adapter.as_ref(), ignore);
-        let handle = ServerHandle::spawn_with(command, args, settings, adapter.readiness_policy())
-            .with_context(|| format!("starting {}", adapter.name()))?;
+        let handle =
+            ServerHandle::spawn_with(command, args, env, settings, adapter.readiness_policy())
+                .with_context(|| format!("starting {}", adapter.name()))?;
         Ok(Spawning {
             adapter,
             root: root.to_path_buf(),
@@ -169,7 +174,8 @@ impl LspServer {
         root: &Path,
         ignore: &IgnorePatterns,
         log: &Arc<dyn ServerLog>,
+        env: &HashMap<OsString, OsString>,
     ) -> Result<Self> {
-        Self::spawn(adapter, root, ignore, log)?.initialize()
+        Self::spawn(adapter, root, ignore, log, env)?.initialize()
     }
 }

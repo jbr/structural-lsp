@@ -220,9 +220,11 @@ fn every_thread_start_failure_reclaims_child() {
         let peers = Peers::new(stage);
         let mock = force_mock(stage, &peers.path);
         let mut peer = None;
+        let env = crate::test_support::process_env();
         let error = startup::spawn(
             &mock.python,
             &[mock.script.to_string_lossy().into_owned()],
+            &env,
             test_settings(),
             Box::new(StandardIdle),
             |name, task| {
@@ -247,5 +249,6 @@ fn every_thread_start_failure_reclaims_child() {
 
 #[test]
 fn spawn_failure_is_reported() {
-    assert!(ServerHandle::spawn("/nonexistent/structural-force-mock", &[]).is_err());
+    let env = crate::test_support::process_env();
+    assert!(ServerHandle::spawn("/nonexistent/structural-force-mock", &[], &env).is_err());
 }

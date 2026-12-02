@@ -55,7 +55,8 @@ impl Mock {
 
     fn spawn(&self, settings: Settings, policy: Box<dyn ReadinessPolicy>) -> ServerHandle {
         let args = vec![self.script.to_string_lossy().into_owned()];
-        ServerHandle::spawn_with(&self.python, &args, settings, policy).unwrap()
+        let env = crate::test_support::process_env();
+        ServerHandle::spawn_with(&self.python, &args, &env, settings, policy).unwrap()
     }
 }
 

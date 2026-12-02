@@ -112,7 +112,9 @@ impl StderrMock {
             log,
             ..test_settings()
         };
-        ServerHandle::spawn_with(&self.python, &args, settings, Box::new(StandardIdle)).unwrap()
+        let env = crate::test_support::process_env();
+        ServerHandle::spawn_with(&self.python, &args, &env, settings, Box::new(StandardIdle))
+            .unwrap()
     }
 }
 

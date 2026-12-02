@@ -368,9 +368,19 @@ server keeps whatever measurement it carries.
 `LspServer::spawn` produces a `Spawning` — a child that exists and can be
 stopped but has not yet handshaken — and `Spawning::initialize` completes it
 (`src/lsp/server/spawning.rs`). It takes the workspace's compiled `ignore`
-patterns, which every census of the server's tree walks with, and the
+patterns, which every census of the server's tree walks with, the
 host's server log, which the server's stderr goes to attributed to the
-adapter's name and the root ([transport.md](transport.md)); and it takes
+adapter's name and the root ([transport.md](transport.md)), and the
+environment the server runs in: the binding's map. A bare program name
+is resolved against the map's `PATH` to an absolute path in
+`OwnedChild::spawn` — the first executable match in each directory, in
+order, with a name carrying a `/` used as given and the name passed
+through unchanged when the map names no `PATH` or nothing matches — and
+the child is spawned with `env_clear().envs(map)`, so the lookup never
+consults the host and the platform keeps its fast spawn path. Maps are
+`OsString`-keyed, so a non-Unicode entry survives collection. The entry
+keeps the map of the binding that created the workspace, so a restart
+uses it ([ownership.md](ownership.md)); and it takes
 the first census before the process exists.
 The split is what lets shutdown reach a child mid-handshake
 ([shutdown.md](shutdown.md)). `LspServer::start` is the convenience of both,

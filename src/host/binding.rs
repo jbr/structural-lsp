@@ -14,6 +14,8 @@ use super::{AgentId, Entry, Host, observation, workspace_key};
 use crate::session::Session;
 use crate::workspace::{Workspace, canonical_root};
 use anyhow::{Result, bail};
+use std::collections::HashMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 
@@ -27,6 +29,10 @@ use std::sync::{Arc, Weak};
 pub(crate) struct Rebind {
     host: Weak<Host>,
     agent: AgentId,
+    /// The environment the agent was bound with: a call naming another
+    /// `workspace` creates that workspace, if new, in this map
+    /// (`docs/ownership.md`).
+    env: HashMap<OsString, OsString>,
 }
 
 impl Rebind {
@@ -41,7 +47,7 @@ impl Rebind {
         if host.is_shutting_down() {
             bail!("the host is shutting down");
         }
-        let (entry, view, newly) = host.attach(self.agent.clone(), cwd);
+        let (entry, view, newly) = host.attach(self.agent.clone(), cwd, &self.env);
         // Warm on the agent's first binding here only. Every later call
         // routes its own scope through `Session::acquire`, which touches
         // the slots it addresses; warming everything on every call would
@@ -60,15 +66,24 @@ impl Host {
     /// does, on a session that can bind the same agent elsewhere through
     /// this host for one call — the `workspace` argument every tool takes.
     /// The MCP front end binds this way.
-    pub fn bind(self: &Arc<Self>, agent: AgentId, cwd: &Path) -> Session {
+    pub fn bind(
+        self: &Arc<Self>,
+        agent: AgentId,
+        cwd: &Path,
+        env: &HashMap<OsString, OsString>,
+    ) -> Session {
         let rebind = Rebind {
             host: Arc::downgrade(self),
             agent: agent.clone(),
+            env: env.clone(),
         };
-        self.agent_started(agent, cwd).rebinding(rebind)
+        self.agent_started(agent, cwd, env).rebinding(rebind)
     }
 
     /// Bind `agent` to the workspace at `cwd`, creating it on first use.
+    /// `env` is the environment the workspace's servers run in: the
+    /// workspace stores the map of the binding that creates it, and later
+    /// bindings to the same root share it (`docs/ownership.md`).
     ///
     /// Creating a workspace is cheap — it reads the configuration and lays
     /// out a slot per server — and the eager warm that follows happens
@@ -76,8 +91,13 @@ impl Host {
     /// another's work behind it. Two agents arriving at once still produce
     /// one launch per server, by the slot's own election rather than by this
     /// lock. Operations on an already-acquired workspace never take it.
-    pub fn agent_started(&self, agent: AgentId, cwd: &Path) -> Session {
-        let (entry, view, _) = self.attach(agent, cwd);
+    pub fn agent_started(
+        &self,
+        agent: AgentId,
+        cwd: &Path,
+        env: &HashMap<OsString, OsString>,
+    ) -> Session {
+        let (entry, view, _) = self.attach(agent, cwd, env);
         // Warm every configured server, eagerly, so indexing begins before
         // the first query — but out here, where a launch holds no host lock,
         // and without waiting for any of it. Binding is not a query: the
@@ -95,7 +115,12 @@ impl Host {
     /// Record `agent`'s interest in the workspace at `cwd`, creating the
     /// workspace on first use, and say whether the interest is new. Starts
     /// nothing: whether to warm is the caller's.
-    fn attach(&self, agent: AgentId, cwd: &Path) -> (Arc<Entry>, PathBuf, bool) {
+    fn attach(
+        &self,
+        agent: AgentId,
+        cwd: &Path,
+        env: &HashMap<OsString, OsString>,
+    ) -> (Arc<Entry>, PathBuf, bool) {
         let view = canonical_root(cwd);
         let key = workspace_key(&view);
         // Interest is recorded before the map lock is released, so a
@@ -124,6 +149,7 @@ impl Host {
                     Arc::clone(&self.clock),
                     Arc::clone(&self.operator),
                     Arc::clone(&self.server_log),
+                    env.clone(),
                 ));
                 workspaces.insert(key, Arc::clone(&entry));
                 // The workspace watches its own tree: an event batch re-runs

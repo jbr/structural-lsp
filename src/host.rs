@@ -20,7 +20,8 @@ use crate::lsp::server_log::{Prefixed, ServerLog};
 use crate::operator::{Operator, Stderr};
 use crate::workspace::{ServerSlot, SlotState, Workspace, canonical_root};
 use anyhow::Result;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError, Weak};
 use std::time::{Duration, Instant};
@@ -135,7 +136,13 @@ pub(crate) struct Entry {
     /// server log, held out here so a launch reaches it without the
     /// workspace lock (`docs/transport.md`).
     server_log: Arc<dyn ServerLog>,
-    /// The languages already reported as present with no server, so each
+    /// The environment the workspace's servers run in: the map of the
+    /// binding that created the workspace, held out here with the root so
+    /// a launch — and a restart — hands it to the server it starts without
+    /// the workspace lock. Later bindings to the same root share it
+    /// (`docs/ownership.md`).
+    env: HashMap<OsString, OsString>,
+    /// The languages already reported as present with no server
     /// is reported once per workspace however often evidence refreshes.
     unserved_reported: Mutex<BTreeSet<String>>,
 }
@@ -150,6 +157,7 @@ impl Entry {
         clock: Arc<dyn Clock>,
         operator: Arc<dyn Operator>,
         server_log: Arc<dyn ServerLog>,
+        env: HashMap<OsString, OsString>,
     ) -> Self {
         let root = workspace.root().to_path_buf();
         let ignore = workspace.ignore_patterns().clone();
@@ -167,6 +175,7 @@ impl Entry {
             observer_stop: Mutex::new(None),
             operator,
             server_log,
+            env,
             unserved_reported: Mutex::new(BTreeSet::new()),
         };
         entry.report_built();

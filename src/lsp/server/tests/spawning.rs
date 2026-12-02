@@ -109,6 +109,7 @@ fn a_spawned_server_dropped_before_its_handshake_is_reaped() {
         &scratch.root,
         &IgnorePatterns::default(),
         &printed(),
+        &crate::test_support::process_env(),
     )
     .unwrap();
     let pid = scratch.pid();
@@ -143,6 +144,7 @@ fn a_failed_handshake_reaps_its_child_before_returning() {
             &root,
             &IgnorePatterns::default(),
             &printed(),
+            &crate::test_support::process_env(),
         )
         .unwrap();
         let pid = scratch.pid();
@@ -181,7 +183,8 @@ fn initialize_tells_the_server_what_the_census_skipped() {
     let patterns = IgnorePatterns::new(&["/fixtures-large/".to_string()]).unwrap();
     std::fs::create_dir_all(scratch.root.join("fixtures-large")).unwrap();
 
-    let mut server = LspServer::spawn(rust_analyzer, &scratch.root, &patterns, &printed())
+    let env = crate::test_support::process_env();
+    let mut server = LspServer::spawn(rust_analyzer, &scratch.root, &patterns, &printed(), &env)
         .unwrap()
         .initialize()
         .unwrap();

@@ -4,6 +4,13 @@
 /// version-manager shim that takes over a second to resolve, which
 /// would eat the short backstops some tests use; prefer a direct
 /// binary, and let `STRUCTURAL_TEST_PYTHON` name one explicitly.
+/// The test process's own environment, for the spawn signatures that take
+/// one. Unit tests that do not exercise lookup keep the old behavior by
+/// passing this; the environment test builds its own maps.
+pub(crate) fn process_env() -> std::collections::HashMap<std::ffi::OsString, std::ffi::OsString> {
+    std::env::vars_os().collect()
+}
+
 pub(crate) fn python() -> Option<String> {
     let explicit = std::env::var("STRUCTURAL_TEST_PYTHON").ok();
     let candidates = [
