@@ -7,6 +7,8 @@ newest release first, and what has landed since the last release under
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-08
+
 ### Added
 - **`ignore` in `structural.toml`** (docs/discovery.md): gitignore patterns, rooted at the project root, that every walk of the tree skips before git's own rules apply; a `!` pattern keeps a directory git ignores. An embedder adds its own by wrapping `Config::load` and pushing onto `Config::ignore`.
 - **`Host::with_server_log`** (docs/transport.md): where the lines language servers write to their stderr go, each with the server's name and workspace root; the default writes them to stderr after that attribution.
